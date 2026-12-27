@@ -1,0 +1,1 @@
+{"name":"gmail-cs-mcp","compatibilityDate":"2026-12-01","env":{"GOOGLE_CLIENT_ID":{"type":"secret"},"GOOGLE_CLIENT_SECRET":{"type":"secret"},"GOOGLE_REFRESH_TOKEN":{"type":"secret"},"MCP_AUTH_TOKEN":{"type":"secret"}},"manifest":{"type":"complete","mainModule":"index.js","modules":{"index.js":{"type":"esm"}}}}

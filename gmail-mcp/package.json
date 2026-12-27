@@ -1,0 +1,24 @@
+{
+  "name": "gmail-cs-mcp",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "cf build && node -e \"const fs=require('fs');fs.rmSync('../worker/dist',{recursive:true,force:true});fs.cpSync('.cloudflare/output','../worker/dist',{recursive:true})\"",
+    "check": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
+    "zod": "^4.2.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.13.2",
+    "@cloudflare/workers-types": "^5.20261201.0",
+    "@modelcontextprotocol/client": "2.6.0",
+    "@types/node": "^24.0.0",
+    "cf": "1.4.0",
+    "typescript": "^7.1.0",
+    "vitest": "^4.1.0",
+    "wrangler": "4.177.0"
+  }
+}
