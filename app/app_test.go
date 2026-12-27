@@ -156,6 +156,7 @@ func TestKeyDoesNotFollowToAnotherService(t *testing.T) {
 	app.Press("id:nav-settings")
 	app.WaitFor("id:key", 5*time.Second)
 	app.Type("id:key", "deepseek-key")
+	app.WaitUntil(5*time.Second, func() bool { return app.Enabled("id:ai-next") })
 	app.Press("id:provider")
 	app.WaitFor("id:provider-openai", 5*time.Second)
 	app.Press("id:provider-openai")

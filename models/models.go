@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -108,11 +109,16 @@ func (c Connection) Complete(ctx context.Context, prompt Prompt) (string, error)
 	return "", &Error{errorCode(answer.ErrorMessage), answer.ErrorMessage}
 }
 
-var status = regexp.MustCompile(`^\d{3}\b`)
+// status is where Pi puts the HTTP status before a service's own words: "401:",
+// "401 " or "OpenAI API error (401):".
+var status = regexp.MustCompile(`^(?:[\w ]+ API error \()?(\d{3})\b`)
 
-// errorCode reads the HTTP status that Pi puts before a service's own words.
 func errorCode(message string) string {
-	switch code := status.FindString(message); {
+	code := googleStatus(message)
+	if found := status.FindStringSubmatch(message); found != nil {
+		code = found[1]
+	}
+	switch {
 	case code == "401":
 		return "auth"
 	case code == "402", code == "429":
@@ -121,6 +127,27 @@ func errorCode(message string) string {
 		return "unavailable"
 	}
 	return "agent"
+}
+
+// googleStatus reads Google's error, which Pi passes on as JSON within JSON.
+// Google answers a wrong key with 400 and says so in a reason of its own.
+func googleStatus(message string) string {
+	var outer struct{ Error struct{ Message string } }
+	var inner struct {
+		Error struct {
+			Code    int
+			Details []struct{ Reason string }
+		}
+	}
+	if json.Unmarshal([]byte(message), &outer) != nil || json.Unmarshal([]byte(outer.Error.Message), &inner) != nil {
+		return ""
+	}
+	for _, detail := range inner.Error.Details {
+		if detail.Reason == "API_KEY_INVALID" {
+			return "401"
+		}
+	}
+	return strconv.Itoa(inner.Error.Code)
 }
 
 // prepare makes Pi's settings, which name the variable and not the key.

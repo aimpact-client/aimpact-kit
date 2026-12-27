@@ -93,4 +93,4 @@ errorQuota: 額度已用完。請到服務商加值，或改用其他服務商�
 errorTimeout: 等候太久沒有回應，請重試。
 errorUnavailable: 服務商暫時無法使用，請稍後重試。
 errorSecrets: 無法存取系統鑰匙圈，金鑰沒有儲存。
-errorOther: 沒有成功，請重試。
+errorOther: 沒有成功。請檢查金鑰和網路後重試。

@@ -167,6 +167,22 @@ func TestRefusals(t *testing.T) {
 	}
 }
 
+// What services answered a made-up key in December 2026, through Pi 1.12.0.
+func TestEveryServicesRefusalIsRecognised(t *testing.T) {
+	for message, want := range map[string]string{
+		`401: {"message":"Invalid Authentication"}`:                    "auth",
+		`401 {"type":"error","error":{"type":"authentication_error"}}`: "auth",
+		`OpenAI API error (401): {"code":"invalid_api_key"}`:           "auth",
+		`{"error":{"message":"{\"error\":{\"code\":400,\"status\":\"INVALID_ARGUMENT\",\"details\":[{\"reason\":\"API_KEY_INVALID\"}]}}","code":400}}`: "auth",
+		`{"error":{"message":"{\"error\":{\"code\":429}}","code":429}}`:                                                                                "quota",
+		`Connection error.`: "agent",
+	} {
+		if got := errorCode(message); got != want {
+			t.Errorf("%s is %q, want %q", message, got, want)
+		}
+	}
+}
+
 // Half a reply must not reach a customer.
 func TestCutOffAnswerIsAnError(t *testing.T) {
 	url, _ := service(t, "length", nil)
@@ -188,5 +204,19 @@ func TestCancelledPromptStopsPi(t *testing.T) {
 	}
 	if took := time.Since(stopped); took > 10*time.Second {
 		t.Fatalf("Pi stopped after %v", took)
+	}
+}
+
+func TestTimeoutIsReportedAsSuch(t *testing.T) {
+	hold := make(chan struct{})
+	url, _ := service(t, "stop", hold)
+	defer close(hold)
+	c := deepseek(t, url, "k")
+	err := c.run(t.Context(), 3*time.Second, "x", func(p *process) error {
+		_, err := p.prompt("x")
+		return err
+	})
+	if failure, ok := errors.AsType[*Error](err); !ok || failure.Code != "timeout" {
+		t.Fatalf("run = %v, want a timeout", err)
 	}
 }

@@ -82,6 +82,9 @@ func (c Connection) run(ctx context.Context, timeout time.Duration, instructions
 	}
 
 	err = talk(&process{stdin: stdin, stdout: bufio.NewReader(stdout)})
+	if err == nil {
+		err = limited.Err() // Pi may still settle an aborted prompt in order
+	}
 	// The end of its input is Pi's sign to exit.
 	stdin.Close()
 	late := time.AfterFunc(5*time.Second, cancel)
