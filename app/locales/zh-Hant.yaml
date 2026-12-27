@@ -1,0 +1,102 @@
+appName: Aimpact Kit
+navToday: 今天
+navService: 客服
+navSettings: 設定
+toggleSidebar: 顯示或隱藏側欄
+resizeSidebar: 調整側欄寬度
+resizeList: 調整清單寬度
+menuEdit: 編輯
+menuView: 顯示方式
+menuWindow: 視窗
+showSidebar: 顯示側欄
+close: 關閉
+cancel: 取消
+retry: 重試
+demoNotice: 示範資料：信件和客戶都是虛構的，不會寫入 Gmail。
+
+todayWaiting: 待回覆
+todayDrafted: 草稿待確認
+todayOverdue: 超過一天未回
+todaySetup: 完成設定
+todayMail: 客戶來信
+setupAI: 連接 AI
+setupAIDetail: 用來分類來信並擬回信
+setupAIAction: 前往設定
+setupGmail: 連接 Gmail
+setupGmailDetail: 讀取客戶來信並存成草稿。這項功能還在開發中。
+notReady: 尚未開放
+done: 已完成
+
+filterAll: 全部
+mailDisconnected: 尚未連接 Gmail
+mailDisconnectedDetail: 連接功能還在開發中。完成後，客戶來信會列在這裡。
+mailEmpty: 這裡沒有信件
+mailList: 客戶來信
+mailPick: 選一封信開始處理
+mailOriginal: 原信
+mailReplyTo: "回覆會寄到 {address}"
+mailDirections: 回覆方向
+mailDraft: 回信草稿
+mailPickDirection: 選一個回覆方向，就會顯示草稿。
+mailNoDraft: AI 沒有把握回答這封信，請自行回覆。
+mailCopy: 複製回信
+mailCopied: 已複製回信
+mailSave: 存到 Gmail 草稿
+mailSaveDemo: 示範模式不會寫入 Gmail。
+mailSaved: 草稿已存在 Gmail，請到 Gmail 檢查後送出。
+moodCalm: 平和
+moodUrgent: 著急
+moodUpset: 不滿
+minutesAgo: "{n, number} 分鐘前"
+hoursAgo: "{n, number} 小時前"
+daysAgo: "{n, number} 天前"
+
+aiTitle: AI 模型
+aiStarting: 正在準備 AI 元件…
+aiStartFailed: AI 元件無法啟動
+aiConnected: 已連接
+aiChange: 變更
+aiModel: 模型
+aiModelDefault: 使用預設模型
+aiModelPick: 選擇模型
+aiModelSearch: 搜尋模型
+aiModelNone: 找不到符合的模型
+aiService: 服務商
+aiKey: API 金鑰
+aiKeyPlaceholder: 貼上金鑰
+aiKeyStored: 已儲存，留空就沿用
+aiKeyNote: 金鑰只存在這台電腦的系統鑰匙圈。
+aiSource: AI 來源
+aiSourceKey: 使用 API 金鑰
+aiSourceKeyDetail: 建議選這項。向 AI 服務商申請金鑰後貼上即可。
+aiSourceNative: "使用這台電腦上的 {name}"
+aiSourceNativeDetail: "沿用 {name} 目前的帳號，版本 {version}"
+aiStepPi: 安裝 Pi
+aiStepKey: 貼上金鑰
+aiStepModel: 選擇模型
+aiStepDone: 完成
+aiPiAbout: Pi 是負責和 AI 服務商連線的免費程式，下載約 60 MB。安裝在應用自己的資料夾，不需要管理員權限。
+aiPiInstall: 安裝
+aiPiDownloading: "正在下載 {percent, number}%"
+aiPiChecking: 正在檢查…
+aiPiVersion: Pi 版本
+aiPiUpdate: "更新到 {version}"
+aiPiLatest: 已是最新版
+aiPiFailed: 安裝沒有完成，原來的版本沒有變動。請檢查網路後重試。
+aiNext: 下一步
+aiBack: 上一步
+aiSignIn: "登入 {name}"
+aiSignInDetail: 會開啟瀏覽器，登入後回到這裡。
+aiSignInClaude: Claude Code 尚未登入。請先在 Claude Code 裡登入，再回來重試。
+aiChecking: 正在檢查…
+aiSigningIn: 請在瀏覽器完成登入…
+aiTesting: 正在試跑…
+aiConsent: "處理客服信件時，信件內容會送到 {name}。"
+aiTest: 同意並試跑
+aiSaved: AI 已連接
+errorAuth: 金鑰或帳號無效。請重新貼上金鑰，或重新登入。
+errorQuota: 額度已用完。請到服務商加值，或改用其他來源。
+errorTimeout: 等候太久沒有回應，請重試。
+errorUnavailable: 目前無法使用這個來源，請檢查網路後重試。
+errorSecrets: 無法存取系統鑰匙圈，金鑰沒有儲存。
+errorOther: 沒有成功，請重試。

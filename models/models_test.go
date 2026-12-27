@@ -289,6 +289,9 @@ func TestNativeCLIKeepsTheUsersAccount(t *testing.T) {
 }
 
 func TestCancelledPromptLeavesTheRuntimeUsable(t *testing.T) {
+	// Codex stays up between prompts and Windows keeps its files locked, so the
+	// homes have to outlive the runtime.
+	homes := t.TempDir()
 	r, paths := start(t)
 	for agent, model := range map[string]string{"codex": "m", "pi": "own/m"} {
 		t.Run(agent, func(t *testing.T) {
@@ -298,7 +301,10 @@ func TestCancelledPromptLeavesTheRuntimeUsable(t *testing.T) {
 			// connect sets the CLI up for a service that holds its answer.
 			connect := func(hold <-chan struct{}) (Connection, <-chan seen) {
 				url, requests := service(t, hold)
-				home := t.TempDir()
+				home, err := os.MkdirTemp(homes, agent)
+				if err != nil {
+					t.Fatal(err)
+				}
 				for name, text := range map[string]string{
 					"config.toml": "model_provider = \"own\"\n[model_providers.own]\nname = \"own\"\nwire_api = \"responses\"\nbase_url = \"" + url + "/v1\"\n",
 					"models.json": `{"providers":{"own":{"baseUrl":"` + url + `/v1","api":"openai-completions","apiKey":"k","models":[{"id":"m"}]}}}`,
