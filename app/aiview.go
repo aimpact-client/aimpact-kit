@@ -156,13 +156,18 @@ func (a *aiState) piStep(cx *core.Scope) core.Node {
 func (a *aiState) keyStep(cx *core.Scope) core.Node {
 	working := func() bool { return a.busy.Get() != taskNone }
 	stored := func() bool { return a.choice.Get().Provider == a.draft.Get().Provider }
-	options := make([]ui.Option[string], len(providers))
+	var options []ui.Option[string]
 	for i, p := range providers {
-		options[i] = ui.Option[string]{Value: p.id, Label: p.name, TestID: "provider-" + p.id}
+		group := locales.AiServiceCommon(cx)
+		if i >= len(commonProviders) {
+			group = locales.AiServiceOther(cx)
+		}
+		options = append(options, ui.Option[string]{Value: p.id, Label: p.name, Group: group, TestID: "provider-" + p.id})
 	}
 	return core.View{Style: core.Style{Gap: 12}, Children: []core.Node{
 		ui.FormSection{Footer: locales.AiKeyNote(cx), Children: []core.Node{
 			ui.FormRow{Title: locales.AiService(cx), Control: ui.Select[string]{TestID: "provider", Label: locales.AiService(cx), Options: options, Disabled: working,
+				Searchable: true, SearchPlaceholder: locales.AiServiceSearch(cx), Empty: locales.AiServiceNone(cx), Style: core.Style{Width: core.Pt(280)},
 				Value: func() string { return a.draft.Get().Provider },
 				OnChange: func(id string) {
 					// A key belongs to one service, so it must not go to the next.

@@ -121,6 +121,15 @@ func TestSetupWithAKey(t *testing.T) {
 		app.WaitFor("id:model", 5*time.Second)
 	}
 	app.Screenshot("ai-key")
+	app.Press("id:provider")
+	app.Screenshot("ai-providers")
+	app.Type("text:搜尋服務商", "智譜")
+	app.WaitFor("id:provider-zai-coding-cn", 5*time.Second)
+	if app.Exists("id:provider-openai") {
+		t.Fatal("the search shows other services")
+	}
+	app.Clear("text:智譜")
+	app.Press("id:provider-deepseek")
 	next("bad")
 	if app.Enabled("id:ai-test") {
 		t.Fatal("a key can be tried without a model")
@@ -220,12 +229,16 @@ func TestOfficialPi(t *testing.T) {
 		t.Skip("set KIT_PI_DOWNLOAD and KIT_MODELS_BIN to install the official release")
 	}
 	open := openEngine(t.TempDir())
-	app := nsgotest.StartApp(t, func(app *core.Scope) { start(app, open, false) },
+	var e *engine
+	app := nsgotest.StartApp(t, func(app *core.Scope) {
+		start(app, func() (_ *engine, err error) { e, err = open(); return e, err }, false)
+	},
 		nsgotest.Size(1080, 720), nsgotest.Locale("zh-Hant-TW"))
 	app.Press("id:nav-settings")
 	app.WaitFor("id:pi-install", 30*time.Second)
 	app.Press("id:pi-install")
 	app.WaitFor("id:key", 2*time.Minute)
+	checkProviders(t, e)
 	app.Type("id:key", "not-a-key")
 	app.Press("id:ai-next")
 	app.WaitFor("id:model", 30*time.Second)
@@ -240,4 +253,29 @@ func TestOfficialPi(t *testing.T) {
 	if kept := app.Secrets.Items(); len(kept) != 0 {
 		t.Fatal("the refused key was kept")
 	}
+}
+
+// checkProviders finds a provider that Pi has renamed or dropped.
+func checkProviders(t *testing.T, e *engine) {
+	version, executable, err := e.pi.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 6)
+	for _, p := range providers {
+		wg.Go(func() {
+			slots <- struct{}{}
+			defer func() { <-slots }()
+			c, err := models.PiKey(models.Installed{Agent: agentPi, Executable: executable}, e.providerHome("check-"+p.id), p.id, "x")
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			if list, err := e.agents.Models(t.Context(), c); err != nil || len(list) == 0 {
+				t.Errorf("Pi %s has no models for %s: %v", version, p.id, err)
+			}
+		})
+	}
+	wg.Wait()
 }

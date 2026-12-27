@@ -62,6 +62,10 @@ aiModelPick: 選擇模型
 aiModelSearch: 搜尋模型
 aiModelNone: 找不到符合的模型
 aiService: 服務商
+aiServiceCommon: 常用
+aiServiceOther: 其他
+aiServiceSearch: 搜尋服務商
+aiServiceNone: 找不到符合的服務商
 aiKey: API 金鑰
 aiKeyPlaceholder: 貼上金鑰
 aiKeyStored: 已儲存，留空就沿用

@@ -16,7 +16,12 @@ import (
 // provider is a service Pi takes a key for, under Pi's own name for it.
 type provider struct{ id, name string }
 
-var providers = []provider{
+// providers are those of Pi 1.12.0 that need a key and nothing else. Pi has no
+// command that lists them; TestOfficialPi checks these against the newest Pi.
+// Azure, Bedrock, Vertex AI and Cloudflare also need a region or an account.
+var providers = slices.Concat(commonProviders, otherProviders)
+
+var commonProviders = []provider{
 	{"deepseek", "DeepSeek"},
 	{"openai", "OpenAI"},
 	{"anthropic", "Anthropic Claude"},
@@ -26,8 +31,35 @@ var providers = []provider{
 	{"moonshotai-cn", "Moonshot Kimi（中國）"},
 	{"minimax", "MiniMax"},
 	{"minimax-cn", "MiniMax（中國）"},
+}
+
+var otherProviders = []provider{
+	{"ant-ling", "Ant Ling"},
+	{"baseten", "Baseten"},
+	{"cerebras", "Cerebras"},
+	{"fireworks", "Fireworks"},
+	{"groq", "Groq"},
+	{"huggingface", "Hugging Face"},
+	{"kimi-coding", "Kimi For Coding"},
+	{"meta", "Meta"},
 	{"mistral", "Mistral"},
+	{"nvidia", "NVIDIA NIM"},
+	{"opencode", "OpenCode Zen"},
+	{"opencode-go", "OpenCode Go"},
+	{"qwen-token-plan", "Qwen Token Plan Team"},
+	{"qwen-token-plan-cn", "Qwen Token Plan Team（中國）"},
+	{"qwen-token-plan-individual", "Qwen Token Plan Individual"},
+	{"qwen-token-plan-individual-cn", "Qwen Token Plan Individual（中國）"},
+	{"radius", "Radius"},
+	{"together", "Together AI"},
+	{"vercel-ai-gateway", "Vercel AI Gateway"},
 	{"xai", "xAI Grok"},
+	{"xiaomi", "Xiaomi MiMo"},
+	{"xiaomi-token-plan-ams", "Xiaomi MiMo Token Plan（阿姆斯特丹）"},
+	{"xiaomi-token-plan-cn", "Xiaomi MiMo Token Plan（中國）"},
+	{"xiaomi-token-plan-sgp", "Xiaomi MiMo Token Plan（新加坡）"},
+	{"zai", "Z.ai Coding Plan"},
+	{"zai-coding-cn", "智譜 Coding Plan（中國）"},
 }
 
 const (
