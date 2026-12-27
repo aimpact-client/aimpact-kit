@@ -1,9 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/nsgo-dev/nsgo/core"
 
@@ -50,15 +52,34 @@ type aiChoice struct {
 	Agent    string `json:"agent"`
 	Provider string `json:"provider,omitempty"` // empty for a CLI as the user has it
 	Model    string `json:"model,omitempty"`    // empty for the CLI's default
+	// ModelName is what the service calls Model, to show without asking it.
+	ModelName string `json:"model_name,omitempty"`
 }
 
 func (c aiChoice) name() string {
+	if c.Provider != "" {
+		return providerName(c.Provider)
+	}
+	return agentName(c.Agent)
+}
+
+func providerName(id string) string {
 	for _, p := range providers {
-		if p.id == c.Provider {
+		if p.id == id {
 			return p.name
 		}
 	}
-	return agentName(c.Agent)
+	return id
+}
+
+// service is who receives the mail. Pi names its models service/model, and
+// without one it could be any service, so it is empty until one is chosen.
+func (c aiChoice) service() string {
+	if c.Agent != agentPi {
+		return agentName(c.Agent)
+	}
+	id, _, _ := strings.Cut(c.Model, "/")
+	return providerName(cmp.Or(c.Provider, id))
 }
 
 func secretAccount(provider string) string { return "ai-key/" + provider }
@@ -412,6 +433,12 @@ func (a *aiState) signIn() {
 // test sends one short prompt, and only a source that answers it is saved.
 func (a *aiState) test() {
 	e, pi, clis, c, key := a.engine.GetUntracked(), a.pi.GetUntracked(), a.clis.GetUntracked(), a.draft.GetUntracked(), a.key.GetUntracked()
+	c.ModelName = ""
+	for _, m := range a.models.GetUntracked() {
+		if m.ID == c.Model {
+			c.ModelName = cmp.Or(m.Name, m.ID)
+		}
+	}
 	secrets := a.app.Secrets()
 	a.do(taskTest, func(ctx context.Context) (func(), error) {
 		conn, err := a.connection(e, pi, clis, c, key)

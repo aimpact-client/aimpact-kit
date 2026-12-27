@@ -127,6 +127,8 @@ func piHome(t *testing.T, url string) string {
 func TestPiKey(t *testing.T) {
 	// A key in the app's own environment must not replace the chosen one.
 	t.Setenv("DEEPSEEK_API_KEY", "ambient-key")
+	// Nor may another service's key there add that service.
+	t.Setenv("ZAI_API_KEY", "ambient-key")
 	r, paths := start(t)
 	if paths["pi"] == "" {
 		t.Skip("Pi is not installed")
@@ -138,8 +140,13 @@ func TestPiKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	models, err := r.Models(t.Context(), c)
-	if err != nil || len(models) == 0 || !strings.HasPrefix(models[0].ID, "deepseek/") {
+	if err != nil || len(models) == 0 {
 		t.Fatalf("Models = %+v, %v", models, err)
+	}
+	for _, m := range models {
+		if !strings.HasPrefix(m.ID, "deepseek/") {
+			t.Errorf("offers %s, want DeepSeek's models only", m.ID)
+		}
 	}
 	got, err := r.Complete(t.Context(), c, Prompt{Instructions: "INSTRUCTIONS", Text: "CUSTOMER MAIL", Model: models[0].ID})
 	if err != nil || got != "pong" {
@@ -150,8 +157,10 @@ func TestPiKey(t *testing.T) {
 		t.Errorf("service saw key %q, want the chosen one", request.key)
 	}
 	checkPrompt(t, request)
-	if _, err := r.Complete(t.Context(), c, Prompt{Text: "x"}); err == nil {
-		t.Error("ran without a model, which leaves the service to chance")
+	for _, model := range []string{"", "zai/glm-5.3"} {
+		if _, err := r.Complete(t.Context(), c, Prompt{Text: "x", Model: model}); err == nil {
+			t.Errorf("ran with model %q, which may be another service's", model)
+		}
 	}
 
 	// Neither the key nor the mail may stay on disk.
@@ -313,7 +322,7 @@ func TestCancelledPromptLeavesTheRuntimeUsable(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				return Connection{agent, paths[agent], map[string]string{"CODEX_HOME": home, "PI_CODING_AGENT_DIR": home}}, requests
+				return Connection{agent, paths[agent], map[string]string{"CODEX_HOME": home, "PI_CODING_AGENT_DIR": home}, ""}, requests
 			}
 			hold := make(chan struct{})
 			defer close(hold)

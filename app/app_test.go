@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -138,7 +139,7 @@ func TestSetupWithAKey(t *testing.T) {
 	app.Press("id:ai-back")
 	next("good")
 	app.Press("id:ai-test")
-	app.WaitFor("id:ai-current", 5*time.Second)
+	app.WaitFor("id:ai-current >> text:Smart", 5*time.Second)
 	app.Screenshot("ai-connected")
 	if stored, _ := app.Storage().GetItem("ai"); !strings.Contains(stored, `"provider":"deepseek"`) || strings.Contains(stored, "good") {
 		t.Fatalf("the settings hold %s, want the provider and no key", stored)
@@ -209,5 +210,34 @@ func TestAnswerMail(t *testing.T) {
 	app.Press("id:copy-draft")
 	if got := app.Clipboard; got != "改過的回信" {
 		t.Fatalf("copied %q, want the owner's own words", got)
+	}
+}
+
+// The setup with nothing faked: the official Pi, its list of models, and
+// DeepSeek refusing a made-up key.
+func TestOfficialPi(t *testing.T) {
+	if os.Getenv("KIT_PI_DOWNLOAD") == "" {
+		t.Skip("set KIT_PI_DOWNLOAD and KIT_MODELS_BIN to install the official release")
+	}
+	open := openEngine(t.TempDir())
+	app := nsgotest.StartApp(t, func(app *core.Scope) { start(app, open, false) },
+		nsgotest.Size(1080, 720), nsgotest.Locale("zh-Hant-TW"))
+	app.Press("id:nav-settings")
+	app.WaitFor("id:pi-install", 30*time.Second)
+	app.Press("id:pi-install")
+	app.WaitFor("id:key", 2*time.Minute)
+	app.Type("id:key", "not-a-key")
+	app.Press("id:ai-next")
+	app.WaitFor("id:model", 30*time.Second)
+	app.Press("id:model")
+	app.WaitFor("id:model-deepseek/deepseek-flash", 5*time.Second)
+	if app.Exists("text:GLM") {
+		t.Fatal("offers another service's models")
+	}
+	app.Press("id:model-deepseek/deepseek-flash")
+	app.Press("id:ai-test")
+	app.WaitFor("text:金鑰或帳號無效", time.Minute)
+	if kept := app.Secrets.Items(); len(kept) != 0 {
+		t.Fatal("the refused key was kept")
 	}
 }

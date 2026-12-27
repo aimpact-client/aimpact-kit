@@ -20,6 +20,8 @@ type Connection struct {
 	Agent      string            `json:"agent"`
 	Executable string            `json:"executable"`
 	Env        map[string]string `json:"env,omitempty"`
+	// Provider is the only service a [PiKey] connection may use.
+	Provider string `json:"-"`
 }
 
 const (
@@ -58,7 +60,7 @@ func PiKey(cli Installed, home, provider, key string) (Connection, error) {
 	if err := os.WriteFile(filepath.Join(home, "auth.json"), auth, 0o600); err != nil {
 		return Connection{}, err
 	}
-	return Connection{pi, cli.Executable, map[string]string{"PI_CODING_AGENT_DIR": home, keyEnv: key}}, nil
+	return Connection{pi, cli.Executable, map[string]string{"PI_CODING_AGENT_DIR": home, keyEnv: key}, provider}, nil
 }
 
 // SignIn runs Codex's own login command for a [Native] connection. Codex opens

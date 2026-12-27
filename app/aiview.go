@@ -1,6 +1,9 @@
 package main
 
 import (
+	"cmp"
+	"regexp"
+
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
@@ -8,6 +11,10 @@ import (
 
 	"github.com/aimpact-client/aimpact-kit/app/locales"
 )
+
+// versionNumber finds the number in what a CLI prints about its version, such
+// as "codex-cli 0.180.0".
+var versionNumber = regexp.MustCompile(`\d+(\.\d+)+`)
 
 func (a *aiState) view(cx *core.Scope) core.Node {
 	colors := ui.ColorsOf(cx)
@@ -30,18 +37,14 @@ func (a *aiState) view(cx *core.Scope) core.Node {
 // current is the source in use, and Pi's version where the app keeps it.
 func (a *aiState) current(cx *core.Scope) core.Node {
 	c := a.choice.GetUntracked()
-	model := c.Model
-	if model == "" {
-		model = locales.AiModelDefault(cx)
-	}
-	rows := []core.Node{ui.FormRow{Icon: lucide.Bot, Title: c.name(), Detail: model, TestID: "ai-current",
+	rows := []core.Node{ui.FormRow{Icon: lucide.Bot, Title: c.name(), Detail: cmp.Or(c.ModelName, locales.AiModelDefault(cx)), TestID: "ai-current",
 		Control: row(ui.Badge{Variant: ui.BadgeSuccess, Text: locales.AiConnected(cx)},
 			ui.Button{TestID: "ai-change", Variant: ui.ButtonSecondary, Size: ui.SizeSmall, Text: locales.AiChange(cx), OnPress: a.edit})}}
 	if c.Provider != "" {
 		rows = append(rows, a.piRow(cx))
 	}
 	return core.View{Style: core.Style{Gap: 12}, Children: []core.Node{
-		ui.FormSection{Children: rows, Footer: locales.AiConsent(cx, c.name())},
+		ui.FormSection{Children: rows, Footer: locales.AiConsent(cx, c.service())},
 		a.failureNote(cx),
 	}}
 }
@@ -95,7 +98,7 @@ func (a *aiState) setup(cx *core.Scope) core.Node {
 	sources := []core.Node{source(locales.AiSourceKey(cx), locales.AiSourceKeyDetail(cx), "source-key", newKeyDraft())}
 	for _, cli := range a.clis.Get() {
 		name := agentName(cli.Agent)
-		sources = append(sources, source(locales.AiSourceNative(cx, name), locales.AiSourceNativeDetail(cx, name, cli.Version), "source-"+cli.Agent, aiChoice{Agent: cli.Agent}))
+		sources = append(sources, source(locales.AiSourceNative(cx, name), locales.AiSourceNativeDetail(cx, name, versionNumber.FindString(cli.Version)), "source-"+cli.Agent, aiChoice{Agent: cli.Agent}))
 	}
 	byKey := core.NewMemo(cx, func() bool { return a.draft.Get().Provider != "" })
 	children := []core.Node{
@@ -211,25 +214,27 @@ func (a *aiState) modelStep(cx *core.Scope) core.Node {
 	working := func() bool { return a.busy.Get() != taskNone }
 	var options []ui.Option[string]
 	placeholder := locales.AiModelPick(cx)
-	if c.Provider == "" {
-		// A CLI has a default of its own; a key's service has none.
+	if c.Agent != agentPi {
+		// Codex and Claude Code each have one service, and a default for it.
 		options = append(options, ui.Option[string]{Label: locales.AiModelDefault(cx), TestID: "model-default"})
 	}
 	for _, m := range a.models.GetUntracked() {
-		name := m.Name
-		if name == "" {
-			name = m.ID
+		options = append(options, ui.Option[string]{Value: m.ID, Label: cmp.Or(m.Name, m.ID), TestID: "model-" + m.ID})
+	}
+	consent := func() string {
+		if service := a.draft.Get().service(); service != "" {
+			return locales.AiConsent(cx, service)
 		}
-		options = append(options, ui.Option[string]{Value: m.ID, Label: name, TestID: "model-" + m.ID})
+		return locales.AiConsentPick(cx)
 	}
 	var buttons []core.Node
 	if c.Provider != "" {
 		buttons = append(buttons, ui.Button{TestID: "ai-back", Variant: ui.ButtonGhost, Text: locales.AiBack(cx), Disabled: working, OnPress: a.back})
 	}
 	buttons = append(buttons, ui.Button{TestID: "ai-test", Text: locales.AiTest(cx), OnPress: a.test, Busy: working, BusyLabel: locales.AiTesting(cx),
-		Disabled: func() bool { d := a.draft.Get(); return d.Provider != "" && d.Model == "" }})
+		Disabled: func() bool { d := a.draft.Get(); return d.Agent == agentPi && d.Model == "" }})
 	return core.View{Style: core.Style{Gap: 12}, Children: []core.Node{
-		ui.FormSection{Footer: locales.AiConsent(cx, c.name()), Children: []core.Node{
+		ui.FormSection{FooterFunc: consent, Children: []core.Node{
 			ui.FormRow{Title: locales.AiModel(cx), Control: ui.Select[string]{TestID: "model", Label: locales.AiModel(cx), Options: options, Placeholder: placeholder,
 				Searchable: len(options) > 10, SearchPlaceholder: locales.AiModelSearch(cx), Empty: locales.AiModelNone(cx), Disabled: working,
 				Style:    core.Style{Width: core.Pt(280)},

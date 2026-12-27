@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -177,10 +179,20 @@ type Model struct {
 
 // Models lists the account's models. Claude Code has no such list, so it
 // answers none.
+//
+// Pi also offers the services whose keys it finds in the environment, and
+// using one would send mail where the user did not agree to, so [PiKey]
+// connections get the chosen service's models only.
 func (r *Runtime) Models(ctx context.Context, c Connection) ([]Model, error) {
 	var out struct{ Models []Model }
 	err := r.call(ctx, map[string]any{"op": "models", "connection": c}, &out)
-	return out.Models, err
+	return slices.DeleteFunc(out.Models, func(m Model) bool { return !c.offers(m.ID) }), err
+}
+
+// offers reports whether a model belongs to the connection's service. Pi names
+// models service/model, and without a model it picks a service by itself.
+func (c Connection) offers(model string) bool {
+	return c.Provider == "" || strings.HasPrefix(model, c.Provider+"/")
 }
 
 // Prompt is one request. Every prompt starts a new conversation.
@@ -193,8 +205,7 @@ type Prompt struct {
 
 // Complete returns the model's whole answer.
 func (r *Runtime) Complete(ctx context.Context, c Connection, p Prompt) (string, error) {
-	// Pi would otherwise pick any service it finds credentials for.
-	if c.Env[keyEnv] != "" && p.Model == "" {
+	if !c.offers(p.Model) {
 		return "", errors.New("models: choose one of the service's models")
 	}
 	request := map[string]any{

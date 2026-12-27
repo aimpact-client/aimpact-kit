@@ -176,6 +176,7 @@ const (
 	textAiChecking
 	textAiSigningIn
 	textAiTesting
+	textAiConsentPick
 	textAiTest
 	textAiSaved
 	textErrorAuth
@@ -271,6 +272,7 @@ var keyOfText = [numTexts]string{
 	"aiChecking",
 	"aiSigningIn",
 	"aiTesting",
+	"aiConsentPick",
 	"aiTest",
 	"aiSaved",
 	"errorAuth",
@@ -282,14 +284,14 @@ var keyOfText = [numTexts]string{
 }
 
 // textsZhHant are the messages without arguments in zh-Hant.
-var textsZhHant = i18n.NewTexts("Aimpact Kit今天客服設定顯示或隱藏側欄調整側欄寬度調整清單寬度編輯顯示方式視窗顯示側欄關閉取消重試示範資料：信件和客戶都是虛構的，不會寫入 Gmail。待回覆草稿待確認超過一天未回完成設定客戶來信連接 AI用來分類來信並擬回信前往設定連接 Gmail讀取客戶來信並存成草稿。這項功能還在開發中。尚未開放已完成全部尚未連接 Gmail連接功能還在開發中。完成後，客戶來信會列在這裡。這裡沒有信件客戶來信選一封信開始處理原信回覆方向回信草稿選一個回覆方向，就會顯示草稿。AI 沒有把握回答這封信，請自行回覆。複製回信已複製回信存到 Gmail 草稿示範模式不會寫入 Gmail。草稿已存在 Gmail，請到 Gmail 檢查後送出。平和著急不滿AI 模型正在準備 AI 元件…AI 元件無法啟動已連接變更模型使用預設模型選擇模型搜尋模型找不到符合的模型服務商API 金鑰貼上金鑰已儲存，留空就沿用金鑰只存在這台電腦的系統鑰匙圈。AI 來源使用 API 金鑰建議選這項。向 AI 服務商申請金鑰後貼上即可。安裝 Pi貼上金鑰選擇模型完成Pi 是負責和 AI 服務商連線的免費程式，下載約 60 MB。安裝在應用自己的資料夾，不需要管理員權限。安裝正在檢查…Pi 版本已是最新版安裝沒有完成，原來的版本沒有變動。請檢查網路後重試。下一步上一步會開啟瀏覽器，登入後回到這裡。Claude Code 尚未登入。請先在 Claude Code 裡登入，再回來重試。正在檢查…請在瀏覽器完成登入…正在試跑…同意並試跑AI 已連接金鑰或帳號無效。請重新貼上金鑰，或重新登入。額度已用完。請到服務商加值，或改用其他來源。等候太久沒有回應，請重試。目前無法使用這個來源，請檢查網路後重試。無法存取系統鑰匙圈，金鑰沒有儲存。沒有成功，請重試。",
+var textsZhHant = i18n.NewTexts("Aimpact Kit今天客服設定顯示或隱藏側欄調整側欄寬度調整清單寬度編輯顯示方式視窗顯示側欄關閉取消重試示範資料：信件和客戶都是虛構的，不會寫入 Gmail。待回覆草稿待確認超過一天未回完成設定客戶來信連接 AI用來分類來信並擬回信前往設定連接 Gmail讀取客戶來信並存成草稿。這項功能還在開發中。尚未開放已完成全部尚未連接 Gmail連接功能還在開發中。完成後，客戶來信會列在這裡。這裡沒有信件客戶來信選一封信開始處理原信回覆方向回信草稿選一個回覆方向，就會顯示草稿。AI 沒有把握回答這封信，請自行回覆。複製回信已複製回信存到 Gmail 草稿示範模式不會寫入 Gmail。草稿已存在 Gmail，請到 Gmail 檢查後送出。平和著急不滿AI 模型正在準備 AI 元件…AI 元件無法啟動已連接變更模型使用預設模型選擇模型搜尋模型找不到符合的模型服務商API 金鑰貼上金鑰已儲存，留空就沿用金鑰只存在這台電腦的系統鑰匙圈。AI 來源使用 API 金鑰建議選這項。向 AI 服務商申請金鑰後貼上即可。安裝 Pi貼上金鑰選擇模型完成Pi 是負責和 AI 服務商連線的免費程式，下載約 60 MB。安裝在應用自己的資料夾，不需要管理員權限。安裝正在檢查…Pi 版本已是最新版安裝沒有完成，原來的版本沒有變動。請檢查網路後重試。下一步上一步會開啟瀏覽器，登入後回到這裡。Claude Code 尚未登入。請先在 Claude Code 裡登入，再回來重試。正在檢查…請在瀏覽器完成登入…正在試跑…選好模型後，這裡會顯示信件會送到哪一家。同意並試跑AI 已連接金鑰或帳號無效。請重新貼上金鑰，或重新登入。額度已用完。請到服務商加值，或改用其他來源。等候太久沒有回應，請重試。目前無法使用這個來源，請檢查網路後重試。無法存取系統鑰匙圈，金鑰沒有儲存。沒有成功，請重試。",
 	[]uint16{
 		11, 6, 6, 6, 21, 18, 18, 6, 12, 6, 12, 6, 6, 6, 69, 9,
 		15, 18, 12, 12, 9, 30, 12, 12, 66, 12, 9, 6, 18, 72, 18, 12,
 		24, 6, 12, 12, 45, 51, 12, 15, 19, 33, 55, 6, 6, 6, 9, 25,
 		21, 9, 6, 6, 18, 12, 12, 24, 9, 10, 12, 27, 48, 9, 17, 64,
 		9, 12, 12, 6, 133, 6, 15, 9, 15, 78, 9, 9, 45, 79, 15, 30,
-		15, 15, 12, 66, 66, 39, 60, 51, 27,
+		15, 60, 15, 12, 66, 66, 39, 60, 51, 27,
 	})
 
 // texts returns the messages without arguments in lang, nil for a
@@ -1425,6 +1427,13 @@ func (msgs Messages) AiConsent(name string) string {
 		}
 	}
 }
+
+// AiConsentPick says "選好模型後，這裡會顯示信件會送到哪一家。"
+// in the language the app shows under cx.
+func AiConsentPick(cx *core.Scope) string { return textFor(cx, textAiConsentPick) }
+
+// AiConsentPick is the package's AiConsentPick in the language of msgs.
+func (msgs Messages) AiConsentPick() string { return msgs.text(textAiConsentPick) }
 
 // AiTest says "同意並試跑"
 // in the language the app shows under cx.

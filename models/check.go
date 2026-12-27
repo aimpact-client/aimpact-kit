@@ -53,7 +53,7 @@ func (r *Runtime) CheckPi(ctx context.Context, executable string) error {
 	}
 	answer, err := r.Complete(ctx, Connection{pi, executable, map[string]string{
 		"PI_CODING_AGENT_DIR": home, "NO_PROXY": "127.0.0.1",
-	}}, Prompt{Instructions: "x", Text: mail, Model: "kit/check"})
+	}, "kit"}, Prompt{Instructions: "x", Text: mail, Model: "kit/check"})
 	if err != nil {
 		return err
 	}
