@@ -69,7 +69,10 @@ func (f *fakeAI) Status(context.Context, models.Connection) (models.Status, erro
 	return models.Status{SignedIn: new(f.signedIn)}, nil
 }
 
-func (f *fakeAI) Models(context.Context, models.Connection) ([]models.Model, error) {
+func (f *fakeAI) Models(_ context.Context, c models.Connection) ([]models.Model, error) {
+	if c.Agent == agentClaude {
+		return nil, nil // it has no list
+	}
 	return []models.Model{{ID: "fast", Name: "Fast"}, {ID: "smart", Name: "Smart"}}, nil
 }
 
@@ -183,6 +186,36 @@ func TestSetupWithASignedOutCLI(t *testing.T) {
 	app.WaitFor("id:ai-current", 5*time.Second)
 	if f.used.Agent != agentCodex || len(f.used.Env) != 0 {
 		t.Fatalf("the prompt went through %+v, want Codex as the user has it", f.used)
+	}
+}
+
+func TestSetupWithACLIThatListsNoModels(t *testing.T) {
+	f := &fakeAI{signedIn: true, clis: []models.Installed{{Agent: agentClaude, Executable: "/bin/claude", Version: "2.1.358"}}}
+	app := startApp(t, f, false)
+	app.Press("id:nav-settings")
+	app.WaitFor("id:source-claude", 5*time.Second)
+	app.Press("id:source-claude")
+	app.WaitFor("id:ai-test", 5*time.Second)
+	app.Press("id:ai-test")
+	app.WaitFor("id:ai-current", 5*time.Second)
+}
+
+// A key belongs to the service it was pasted for.
+func TestKeyDoesNotFollowToAnotherService(t *testing.T) {
+	f := &fakeAI{version: "v1.12.0", clis: []models.Installed{{Agent: agentCodex, Executable: "/bin/codex", Version: "0.159.1"}}}
+	app := startApp(t, f, false)
+	app.Press("id:nav-settings")
+	app.WaitFor("id:key", 5*time.Second)
+	app.Press("id:provider")
+	app.WaitFor("id:provider-openai", 5*time.Second)
+	app.Press("id:provider-openai")
+	app.Type("id:key", "openai-key")
+	app.Press("id:source-codex")
+	app.WaitFor("id:ai-signin", 5*time.Second)
+	app.Press("id:source-key") // back at the first service, DeepSeek
+	app.WaitFor("id:key", 5*time.Second)
+	if app.Enabled("id:ai-next") {
+		t.Fatal("the key for OpenAI would go to DeepSeek")
 	}
 }
 

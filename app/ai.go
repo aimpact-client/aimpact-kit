@@ -369,9 +369,11 @@ func (a *aiState) closeEdit() {
 	a.editing.Set(false)
 }
 
-// pick turns the setup to another source.
+// pick turns the setup to another source. A key belongs to the service it was
+// pasted for, so it must not go to the next.
 func (a *aiState) pick(c aiChoice) {
 	a.stop()
+	a.key.Set("")
 	a.models.Set(nil)
 	a.draft.Set(c)
 	a.prepareCLI()
@@ -443,7 +445,8 @@ func (a *aiState) prepare() {
 			if !slices.ContainsFunc(list, func(m models.Model) bool { return m.ID == c.Model }) {
 				a.draft.Update(func(c aiChoice) aiChoice { c.Model = ""; return c })
 			}
-			a.models.Set(list)
+			// Claude Code lists none, which is not the same as not having asked.
+			a.models.Set(append([]models.Model{}, list...))
 		}, nil
 	})
 }

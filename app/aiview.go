@@ -168,12 +168,8 @@ func (a *aiState) keyStep(cx *core.Scope) core.Node {
 		ui.FormSection{Footer: locales.AiKeyNote(cx), Children: []core.Node{
 			ui.FormRow{Title: locales.AiService(cx), Control: ui.Select[string]{TestID: "provider", Label: locales.AiService(cx), Options: options, Disabled: working,
 				Searchable: true, SearchPlaceholder: locales.AiServiceSearch(cx), Empty: locales.AiServiceNone(cx), Style: core.Style{Width: core.Pt(280)},
-				Value: func() string { return a.draft.Get().Provider },
-				OnChange: func(id string) {
-					// A key belongs to one service, so it must not go to the next.
-					a.key.Set("")
-					a.draft.Set(aiChoice{Agent: agentPi, Provider: id})
-				}}},
+				Value:    func() string { return a.draft.Get().Provider },
+				OnChange: func(id string) { a.pick(aiChoice{Agent: agentPi, Provider: id}) }}},
 			ui.FormField{Title: locales.AiKey(cx), Input: base.Input{TestID: "key", Masked: true, Value: a.key.Get, OnChange: a.key.Set, Disabled: working,
 				AutoCapitalize: core.AutoCapitalizeNone, NoAutoCorrect: true,
 				PlaceholderFunc: func() string {
