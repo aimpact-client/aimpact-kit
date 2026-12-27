@@ -2,7 +2,6 @@ package main
 
 import (
 	"cmp"
-	"regexp"
 
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -11,10 +10,6 @@ import (
 
 	"github.com/aimpact-client/aimpact-kit/app/locales"
 )
-
-// versionNumber finds the number in what a CLI prints about its version, such
-// as "codex-cli 0.180.0".
-var versionNumber = regexp.MustCompile(`\d+(\.\d+)+`)
 
 func (a *aiState) view(cx *core.Scope) core.Node {
 	colors := ui.ColorsOf(cx)
@@ -34,17 +29,15 @@ func (a *aiState) view(cx *core.Scope) core.Node {
 		}))
 }
 
-// current is the source in use, and Pi's version where the app keeps it.
+// current is the service in use, and Pi's version.
 func (a *aiState) current(cx *core.Scope) core.Node {
 	c := a.choice.GetUntracked()
-	rows := []core.Node{ui.FormRow{Icon: lucide.Bot, Title: c.name(), Detail: cmp.Or(c.ModelName, locales.AiModelDefault(cx)), TestID: "ai-current",
+	rows := []core.Node{ui.FormRow{Icon: lucide.Bot, Title: providerName(c.Provider), Detail: c.ModelName, TestID: "ai-current",
 		Control: row(ui.Badge{Variant: ui.BadgeSuccess, Text: locales.AiConnected(cx)},
-			ui.Button{TestID: "ai-change", Variant: ui.ButtonSecondary, Size: ui.SizeSmall, Text: locales.AiChange(cx), OnPress: a.edit})}}
-	if c.Provider != "" {
-		rows = append(rows, a.piRow(cx))
-	}
+			ui.Button{TestID: "ai-change", Variant: ui.ButtonSecondary, Size: ui.SizeSmall, Text: locales.AiChange(cx), OnPress: a.edit})},
+		a.piRow(cx)}
 	return core.View{Style: core.Style{Gap: 12}, Children: []core.Node{
-		ui.FormSection{Children: rows, Footer: locales.AiConsent(cx, c.service())},
+		ui.FormSection{Children: rows, Footer: locales.AiConsent(cx, providerName(c.Provider))},
 		a.failureNote(cx),
 	}}
 }
@@ -80,45 +73,17 @@ func (a *aiState) piProgress(cx *core.Scope) core.Node {
 	}}
 }
 
-// setup picks a source, readies it, and saves it once it answered.
+// setup readies a service, and saves it once it answered.
 func (a *aiState) setup(cx *core.Scope) core.Node {
-	working := func() bool { return a.busy.Get() != taskNone }
-	source := func(title, detail, id string, c aiChoice) core.Node {
-		checked := func() bool {
-			d := a.draft.Get()
-			return d.Agent == c.Agent && (d.Provider == "") == (c.Provider == "")
-		}
-		return ui.FormRow{Role: core.RoleRadio, TestID: id, Title: title, Detail: detail, Disabled: working, Checked: checked,
-			OnPress: func() { a.pick(c) },
-			// The row draws no mark of its own.
-			Control: core.Show{When: checked, Then: func(cx *core.Scope) core.Node {
-				return ui.Icon(lucide.Check, 16, ui.ColorsOf(cx).Accent)
-			}}}
-	}
-	sources := []core.Node{source(locales.AiSourceKey(cx), locales.AiSourceKeyDetail(cx), "source-key", newKeyDraft())}
-	for _, cli := range a.clis.Get() {
-		name := agentName(cli.Agent)
-		sources = append(sources, source(locales.AiSourceNative(cx, name), locales.AiSourceNativeDetail(cx, name, versionNumber.FindString(cli.Version)), "source-"+cli.Agent, aiChoice{Agent: cli.Agent}))
-	}
-	byKey := core.NewMemo(cx, func() bool { return a.draft.Get().Provider != "" })
-	children := []core.Node{
-		base.RadioGroup{Label: locales.AiSource(cx), Children: []core.Node{ui.FormSection{Title: locales.AiSource(cx), Children: sources}}},
-		core.Dynamic(func(cx *core.Scope) core.Node {
-			if byKey.Get() {
-				return a.keySteps(cx)
-			}
-			return a.cliSteps(cx)
-		}),
-		a.failureNote(cx),
-	}
+	children := []core.Node{a.steps(cx), a.failureNote(cx)}
 	if a.connected() {
 		children = append(children, row(ui.Button{TestID: "ai-cancel", Variant: ui.ButtonGhost, Text: locales.Cancel(cx), OnPress: a.closeEdit}))
 	}
 	return core.View{Style: core.Style{Gap: 16}, Children: children}
 }
 
-// keySteps are Pi, the key and the model, in order.
-func (a *aiState) keySteps(cx *core.Scope) core.Node {
+// steps are Pi, the key and the model, in order.
+func (a *aiState) steps(cx *core.Scope) core.Node {
 	step := core.NewMemo(cx, func() int {
 		switch {
 		case a.pi.Get().Version == "":
@@ -169,7 +134,7 @@ func (a *aiState) keyStep(cx *core.Scope) core.Node {
 			ui.FormRow{Title: locales.AiService(cx), Control: ui.Select[string]{TestID: "provider", Label: locales.AiService(cx), Options: options, Disabled: working,
 				Searchable: true, SearchPlaceholder: locales.AiServiceSearch(cx), Empty: locales.AiServiceNone(cx), Style: core.Style{Width: core.Pt(280)},
 				Value:    func() string { return a.draft.Get().Provider },
-				OnChange: func(id string) { a.pick(aiChoice{Agent: agentPi, Provider: id}) }}},
+				OnChange: a.pick}},
 			ui.FormField{Title: locales.AiKey(cx), Input: base.Input{TestID: "key", Masked: true, Value: a.key.Get, OnChange: a.key.Set, Disabled: working,
 				AutoCapitalize: core.AutoCapitalizeNone, NoAutoCorrect: true,
 				PlaceholderFunc: func() string {
@@ -184,65 +149,23 @@ func (a *aiState) keyStep(cx *core.Scope) core.Node {
 	}}
 }
 
-// cliSteps are the account and the model of a CLI on this computer.
-func (a *aiState) cliSteps(cx *core.Scope) core.Node {
-	colors := ui.ColorsOf(cx)
-	return core.Dynamic(func(cx *core.Scope) core.Node {
-		agent := a.draft.GetUntracked().Agent
-		busy := a.busy.Get()
-		switch {
-		case a.models.Get() != nil:
-			return a.modelStep(cx)
-		case busy != taskNone:
-			text := locales.AiChecking(cx)
-			if busy == taskSignIn {
-				text = locales.AiSigningIn(cx)
-			}
-			return row(ui.Spinner{Size: 16}, ui.Text(text, 13, ui.Regular, colors.Muted))
-		case a.fail.Get().problem == problemSignIn && agent == agentCodex:
-			return card(cx, core.Text{Content: locales.AiSignInDetail(cx), Style: ui.TypeBody},
-				row(ui.Button{TestID: "ai-signin", Text: locales.AiSignIn(cx, agentName(agent)), OnPress: a.signIn}))
-		case a.fail.Get().problem == problemSignIn:
-			return card(cx, core.Text{Content: locales.AiSignInClaude(cx), Style: ui.TypeBody},
-				row(ui.Button{TestID: "ai-retry", Variant: ui.ButtonSecondary, Text: locales.Retry(cx), OnPress: a.prepare}))
-		}
-		return row(ui.Button{TestID: "ai-retry", Variant: ui.ButtonSecondary, Text: locales.Retry(cx), OnPress: a.prepare})
-	})
-}
-
 func (a *aiState) modelStep(cx *core.Scope) core.Node {
-	c := a.draft.GetUntracked()
 	working := func() bool { return a.busy.Get() != taskNone }
 	var options []ui.Option[string]
-	placeholder := locales.AiModelPick(cx)
-	if c.Agent != agentPi {
-		// Codex and Claude Code each have one service, and a default for it.
-		options = append(options, ui.Option[string]{Label: locales.AiModelDefault(cx), TestID: "model-default"})
-	}
 	for _, m := range a.models.GetUntracked() {
 		options = append(options, ui.Option[string]{Value: m.ID, Label: cmp.Or(m.Name, m.ID), TestID: "model-" + m.ID})
 	}
-	consent := func() string {
-		if service := a.draft.Get().service(); service != "" {
-			return locales.AiConsent(cx, service)
-		}
-		return locales.AiConsentPick(cx)
-	}
-	var buttons []core.Node
-	if c.Provider != "" {
-		buttons = append(buttons, ui.Button{TestID: "ai-back", Variant: ui.ButtonGhost, Text: locales.AiBack(cx), Disabled: working, OnPress: a.back})
-	}
-	buttons = append(buttons, ui.Button{TestID: "ai-test", Text: locales.AiTest(cx), OnPress: a.test, Busy: working, BusyLabel: locales.AiTesting(cx),
-		Disabled: func() bool { d := a.draft.Get(); return d.Agent == agentPi && d.Model == "" }})
 	return core.View{Style: core.Style{Gap: 12}, Children: []core.Node{
-		ui.FormSection{FooterFunc: consent, Children: []core.Node{
-			ui.FormRow{Title: locales.AiModel(cx), Control: ui.Select[string]{TestID: "model", Label: locales.AiModel(cx), Options: options, Placeholder: placeholder,
+		ui.FormSection{Footer: locales.AiConsent(cx, providerName(a.draft.GetUntracked().Provider)), Children: []core.Node{
+			ui.FormRow{Title: locales.AiModel(cx), Control: ui.Select[string]{TestID: "model", Label: locales.AiModel(cx), Options: options, Placeholder: locales.AiModelPick(cx),
 				Searchable: len(options) > 10, SearchPlaceholder: locales.AiModelSearch(cx), Empty: locales.AiModelNone(cx), Disabled: working,
 				Style:    core.Style{Width: core.Pt(280)},
 				Value:    func() string { return a.draft.Get().Model },
 				OnChange: func(id string) { a.draft.Update(func(c aiChoice) aiChoice { c.Model = id; return c }) }}},
 		}},
-		row(buttons...),
+		row(ui.Button{TestID: "ai-back", Variant: ui.ButtonGhost, Text: locales.AiBack(cx), Disabled: working, OnPress: a.back},
+			ui.Button{TestID: "ai-test", Text: locales.AiTest(cx), OnPress: a.test, Busy: working, BusyLabel: locales.AiTesting(cx),
+				Disabled: func() bool { return a.draft.Get().Model == "" }}),
 	}}
 }
 
@@ -250,7 +173,7 @@ func (a *aiState) failureNote(cx *core.Scope) core.Node {
 	colors := ui.ColorsOf(cx)
 	return core.Dynamic(func(cx *core.Scope) core.Node {
 		f := a.fail.Get()
-		if f.problem == problemNone || f.problem == problemSignIn {
+		if f.problem == problemNone {
 			return nil
 		}
 		detail := ui.Text(f.detail, 12, ui.Regular, colors.Muted)

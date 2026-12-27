@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 
 	"github.com/nsgo-dev/nsgo/core"
 
@@ -62,37 +61,13 @@ var otherProviders = []provider{
 	{"zai-coding-cn", "智譜 Coding Plan（中國）"},
 }
 
-const (
-	agentPi     = "pi"
-	agentCodex  = "codex"
-	agentClaude = "claude"
-)
-
-func agentName(agent string) string {
-	switch agent {
-	case agentCodex:
-		return "Codex"
-	case agentClaude:
-		return "Claude Code"
-	}
-	return "Pi"
-}
-
-// aiChoice is the source in use, saved once a trial prompt went through it. The
+// aiChoice is the service in use, saved once a trial prompt went through it. The
 // key itself is in the system's secure store.
 type aiChoice struct {
-	Agent    string `json:"agent"`
-	Provider string `json:"provider,omitempty"` // empty for a CLI as the user has it
-	Model    string `json:"model,omitempty"`    // empty for the CLI's default
+	Provider string `json:"provider"`
+	Model    string `json:"model"` // Pi's ID for it
 	// ModelName is what the service calls Model, to show without asking it.
-	ModelName string `json:"model_name,omitempty"`
-}
-
-func (c aiChoice) name() string {
-	if c.Provider != "" {
-		return providerName(c.Provider)
-	}
-	return agentName(c.Agent)
+	ModelName string `json:"model_name"`
 }
 
 func providerName(id string) string {
@@ -104,24 +79,13 @@ func providerName(id string) string {
 	return id
 }
 
-// service is who receives the mail. Pi names its models service/model, and
-// without one it could be any service, so it is empty until one is chosen.
-func (c aiChoice) service() string {
-	if c.Agent != agentPi {
-		return agentName(c.Agent)
-	}
-	id, _, _ := strings.Cut(c.Model, "/")
-	return providerName(cmp.Or(c.Provider, id))
-}
-
 func secretAccount(provider string) string { return "ai-key/" + provider }
 
 type task string
 
 const (
 	taskNone    task = ""
-	taskPrepare task = "prepare" // read a source's models
-	taskSignIn  task = "signin"
+	taskPrepare task = "prepare" // read the service's models
 	taskTest    task = "test"
 )
 
@@ -131,7 +95,6 @@ const (
 	problemNone    problem = ""
 	problemStart   problem = "start"
 	problemPi      problem = "pi"
-	problemSignIn  problem = "signin" // the CLI has no account yet
 	problemSecrets problem = "secrets"
 	problemOther   problem = "other"
 )
@@ -182,7 +145,7 @@ type piState struct {
 	Percent             int // -1 while the size is unknown or Pi is being checked
 }
 
-// aiState is the source in use and the setup of another. Its work runs off the
+// aiState is the service in use and the setup of another. Its work runs off the
 // graph's goroutine and comes back through Post.
 type aiState struct {
 	app   *core.Scope
@@ -192,71 +155,52 @@ type aiState struct {
 
 	engine *core.Signal[*engine] // nil until it started
 	fail   *core.Signal[failure]
-	clis   *core.Signal[[]models.Installed]
 	pi     *core.Signal[piState]
 	choice *core.Persisted[aiChoice]
 
 	editing *core.Signal[bool]
-	// draft is the source being set up; its agent is empty until one is picked.
-	draft  *core.Signal[aiChoice]
-	key    *core.Signal[string]
-	models *core.Signal[[]models.Model] // nil until read
-	busy   *core.Signal[task]
-	cancel context.CancelFunc // stops the task that busy names
-	run    int                // counts tasks, so a stopped one's answer is dropped
+	draft   *core.Signal[aiChoice] // the service being set up
+	key     *core.Signal[string]
+	models  *core.Signal[[]models.Model] // nil until read
+	busy    *core.Signal[task]
+	cancel  context.CancelFunc // stops the task that busy names
+	run     int                // counts tasks, so a stopped one's answer is dropped
 }
 
 func newAIState(app *core.Scope, open func() (*engine, error), saved func()) *aiState {
 	a := &aiState{app: app, ctx: app.Context(), open: open, saved: saved,
 		engine:  core.NewSignal[*engine](app, nil),
 		fail:    core.NewSignal(app, failure{}),
-		clis:    core.NewSignalFunc[[]models.Installed](app, nil, nil),
 		pi:      core.NewSignal(app, piState{}),
 		choice:  core.NewPersisted(app, "ai", aiChoice{}, core.PersistOptions{}),
 		editing: core.NewSignal(app, false),
-		draft:   core.NewSignal(app, newKeyDraft()),
+		draft:   core.NewSignal(app, aiChoice{Provider: providers[0].id}),
 		key:     core.NewSignal(app, ""),
 		models:  core.NewSignalFunc[[]models.Model](app, nil, nil),
 		busy:    core.NewSignal(app, taskNone),
 		cancel:  func() {},
 	}
-	app.Cleanup(func() {
-		if e := a.engine.GetUntracked(); e != nil {
-			e.close()
-		}
-	})
 	a.start()
 	return a
 }
 
-func newKeyDraft() aiChoice { return aiChoice{Agent: agentPi, Provider: providers[0].id} }
+func (a *aiState) connected() bool { return a.choice.Get().Provider != "" }
 
-func (a *aiState) connected() bool { return a.choice.Get().Agent != "" }
-
-// start opens the engine, then looks for Pi and the CLIs on this computer.
+// start opens the engine and looks for the app's Pi.
 func (a *aiState) start() {
 	a.fail.Set(failure{})
 	go func() {
 		e, err := a.open()
+		var version, executable string
+		if err == nil {
+			version, executable, err = e.pi.Current()
+		}
 		if err != nil {
 			a.app.Post(func() { a.fail.Set(failure{problemStart, err.Error()}) })
-			return
-		}
-		version, executable, err := e.pi.Current()
-		if err != nil {
-			e.close()
-			a.app.Post(func() { a.fail.Set(failure{problemStart, err.Error()}) })
-			return
-		}
-		// A search that fails only hides the CLIs; a key still works.
-		found, _ := e.agents.Discover(a.ctx)
-		if a.app.Disposed() {
-			e.close()
 			return
 		}
 		a.app.Post(func() {
 			a.pi.Set(piState{Version: version, Executable: executable})
-			a.clis.Set(found)
 			a.engine.Set(e)
 			if version != "" {
 				a.checkPiUpdate(e)
@@ -350,17 +294,13 @@ func (a *aiState) stop() {
 	a.fail.Set(failure{})
 }
 
-// edit opens the setup on the source in use.
+// edit opens the setup on the service in use.
 func (a *aiState) edit() {
 	a.stop()
 	a.key.Set("")
 	a.models.Set(nil)
-	a.draft.Set(newKeyDraft())
-	if c := a.choice.GetUntracked(); c.Agent != "" {
-		a.draft.Set(c)
-	}
+	a.draft.Set(a.choice.GetUntracked())
 	a.editing.Set(true)
-	a.prepareCLI()
 }
 
 func (a *aiState) closeEdit() {
@@ -369,14 +309,13 @@ func (a *aiState) closeEdit() {
 	a.editing.Set(false)
 }
 
-// pick turns the setup to another source. A key belongs to the service it was
+// pick turns the setup to another service. A key belongs to the service it was
 // pasted for, so it must not go to the next.
-func (a *aiState) pick(c aiChoice) {
+func (a *aiState) pick(provider string) {
 	a.stop()
 	a.key.Set("")
 	a.models.Set(nil)
-	a.draft.Set(c)
-	a.prepareCLI()
+	a.draft.Set(aiChoice{Provider: provider})
 }
 
 // back returns to the key from the choice of a model.
@@ -385,16 +324,8 @@ func (a *aiState) back() {
 	a.models.Set(nil)
 }
 
-// connection makes a source's connection. It reads the secure store and writes
-// Pi's settings, so it runs off the graph.
-func (a *aiState) connection(e *engine, pi piState, clis []models.Installed, c aiChoice, key string) (models.Connection, error) {
-	if c.Provider == "" {
-		i := slices.IndexFunc(clis, func(cli models.Installed) bool { return cli.Agent == c.Agent })
-		if i < 0 {
-			return models.Connection{}, &models.Error{Code: "unavailable", Message: agentName(c.Agent) + " is not installed"}
-		}
-		return models.Native(clis[i]), nil
-	}
+// connection reads the secure store, so it runs off the graph.
+func (a *aiState) connection(e *engine, pi piState, c aiChoice, key string) (models.Connection, error) {
 	if key == "" {
 		stored, ok, err := a.app.Secrets().Get(secretAccount(c.Provider))
 		if err != nil {
@@ -405,39 +336,18 @@ func (a *aiState) connection(e *engine, pi piState, clis []models.Installed, c a
 		}
 		key = stored
 	}
-	return models.PiKey(models.Installed{Agent: agentPi, Executable: pi.Executable, Version: pi.Version}, e.providerHome(c.Provider), c.Provider, key)
+	return models.Connection{Executable: pi.Executable, Home: e.providerHome(c.Provider), Provider: c.Provider, Key: key}, nil
 }
 
-// prepareCLI reads a CLI's account and models, when one is picked. The user's
-// own Pi first has to pass the check the app's Pi passed when installed.
-func (a *aiState) prepareCLI() {
-	if c := a.draft.GetUntracked(); c.Provider == "" {
-		a.prepare()
-	}
-}
-
+// prepare reads the service's models.
 func (a *aiState) prepare() {
-	e, pi, clis, c, key := a.engine.GetUntracked(), a.pi.GetUntracked(), a.clis.GetUntracked(), a.draft.GetUntracked(), a.key.GetUntracked()
+	e, pi, c, key := a.engine.GetUntracked(), a.pi.GetUntracked(), a.draft.GetUntracked(), a.key.GetUntracked()
 	a.do(taskPrepare, func(ctx context.Context) (func(), error) {
-		conn, err := a.connection(e, pi, clis, c, key)
+		conn, err := a.connection(e, pi, c, key)
 		if err != nil {
 			return nil, err
 		}
-		if c.Provider == "" {
-			if c.Agent == agentPi {
-				if err := e.agents.CheckPi(ctx, conn.Executable); err != nil {
-					return nil, err
-				}
-			}
-			status, err := e.agents.Status(ctx, conn)
-			if err != nil {
-				return nil, err
-			}
-			if status.SignedIn != nil && !*status.SignedIn {
-				return func() { a.fail.Set(failure{problem: problemSignIn}) }, nil
-			}
-		}
-		list, err := e.agents.Models(ctx, conn)
+		list, err := e.models(conn, ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -445,29 +355,14 @@ func (a *aiState) prepare() {
 			if !slices.ContainsFunc(list, func(m models.Model) bool { return m.ID == c.Model }) {
 				a.draft.Update(func(c aiChoice) aiChoice { c.Model = ""; return c })
 			}
-			// Claude Code lists none, which is not the same as not having asked.
-			a.models.Set(append([]models.Model{}, list...))
+			a.models.Set(list)
 		}, nil
 	})
 }
 
-func (a *aiState) signIn() {
-	e, pi, clis, c := a.engine.GetUntracked(), a.pi.GetUntracked(), a.clis.GetUntracked(), a.draft.GetUntracked()
-	a.do(taskSignIn, func(ctx context.Context) (func(), error) {
-		conn, err := a.connection(e, pi, clis, c, "")
-		if err != nil {
-			return nil, err
-		}
-		if err := e.signIn(ctx, conn); err != nil {
-			return nil, err
-		}
-		return a.prepare, nil
-	})
-}
-
-// test sends one short prompt, and only a source that answers it is saved.
+// test sends one short prompt, and only a service that answers it is saved.
 func (a *aiState) test() {
-	e, pi, clis, c, key := a.engine.GetUntracked(), a.pi.GetUntracked(), a.clis.GetUntracked(), a.draft.GetUntracked(), a.key.GetUntracked()
+	e, pi, c, key := a.engine.GetUntracked(), a.pi.GetUntracked(), a.draft.GetUntracked(), a.key.GetUntracked()
 	c.ModelName = ""
 	for _, m := range a.models.GetUntracked() {
 		if m.ID == c.Model {
@@ -476,14 +371,14 @@ func (a *aiState) test() {
 	}
 	secrets := a.app.Secrets()
 	a.do(taskTest, func(ctx context.Context) (func(), error) {
-		conn, err := a.connection(e, pi, clis, c, key)
+		conn, err := a.connection(e, pi, c, key)
 		if err != nil {
 			return nil, err
 		}
-		if _, err := e.agents.Complete(ctx, conn, models.Prompt{Instructions: "Answer with one word.", Text: "Say OK.", Model: c.Model}); err != nil {
+		if _, err := e.complete(conn, ctx, models.Prompt{Instructions: "Answer with one word.", Text: "Say OK.", Model: c.Model}); err != nil {
 			return nil, err
 		}
-		if c.Provider != "" && key != "" && ctx.Err() == nil {
+		if key != "" && ctx.Err() == nil {
 			if err := secrets.Set(secretAccount(c.Provider), key); err != nil {
 				return nil, errors.Join(errSecrets, err)
 			}

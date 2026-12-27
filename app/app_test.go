@@ -17,26 +17,19 @@ import (
 
 func TestMain(m *testing.M) { nsgotest.Main(m) }
 
-// fakeAI stands in for the CLIs and the Pi download, so that no test reaches
+// fakeAI stands in for Pi and its download, so that no test reaches
 // the network, an account or the keychain.
 type fakeAI struct {
 	mu       sync.Mutex
 	version  string
 	installs []error       // what each install ends with, in order
 	hold     chan struct{} // an install waits for it at 40%
-	clis     []models.Installed
-	signedIn bool
 	goodKey  string
 	used     models.Connection
 }
 
-func (f *fakeAI) engine() (*engine, error) {
-	return &engine{agents: f, pi: f, home: "unused", close: func() {}, signIn: func(context.Context, models.Connection) error {
-		f.mu.Lock()
-		defer f.mu.Unlock()
-		f.signedIn = true
-		return nil
-	}}, nil
+func (f *fakeAI) engine(home string) *engine {
+	return &engine{pi: f, home: home, models: f.models, complete: f.complete}
 }
 
 func (f *fakeAI) Current() (string, string, error) {
@@ -60,27 +53,15 @@ func (f *fakeAI) Install(_ context.Context, version string, progress func(done, 
 	return err
 }
 
-func (f *fakeAI) Discover(context.Context) ([]models.Installed, error) { return f.clis, nil }
-func (f *fakeAI) CheckPi(context.Context, string) error                { return nil }
-
-func (f *fakeAI) Status(context.Context, models.Connection) (models.Status, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return models.Status{SignedIn: new(f.signedIn)}, nil
-}
-
-func (f *fakeAI) Models(_ context.Context, c models.Connection) ([]models.Model, error) {
-	if c.Agent == agentClaude {
-		return nil, nil // it has no list
-	}
+func (f *fakeAI) models(models.Connection, context.Context) ([]models.Model, error) {
 	return []models.Model{{ID: "fast", Name: "Fast"}, {ID: "smart", Name: "Smart"}}, nil
 }
 
-func (f *fakeAI) Complete(_ context.Context, c models.Connection, _ models.Prompt) (string, error) {
+func (f *fakeAI) complete(c models.Connection, _ context.Context, _ models.Prompt) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.used = c
-	if c.Agent == agentPi && c.Env["KIT_API_KEY"] != f.goodKey {
+	if c.Key != f.goodKey {
 		return "", &models.Error{Code: "auth", Message: "401 invalid key"}
 	}
 	return "OK", nil
@@ -90,11 +71,7 @@ func startApp(t *testing.T, f *fakeAI, demo bool, opts ...nsgotest.Option) *nsgo
 	t.Helper()
 	opts = append([]nsgotest.Option{nsgotest.Size(1080, 720), nsgotest.Locale("zh-Hant-TW")}, opts...)
 	return nsgotest.StartApp(t, func(app *core.Scope) {
-		start(app, func() (*engine, error) {
-			e, err := f.engine()
-			e.home = t.TempDir()
-			return e, err
-		}, demo)
+		start(app, func() (*engine, error) { return f.engine(t.TempDir()), nil }, demo)
 	}, opts...)
 }
 
@@ -142,7 +119,7 @@ func TestSetupWithAKey(t *testing.T) {
 	app.Press("id:model-smart")
 	app.WaitUntil(5*time.Second, func() bool { return app.Enabled("id:ai-test") })
 	app.Press("id:ai-test")
-	app.WaitFor("text:金鑰或帳號無效", 5*time.Second)
+	app.WaitFor("text:金鑰無效", 5*time.Second)
 	app.Screenshot("ai-rejected")
 	if kept := app.Secrets.Items(); len(kept) != 0 {
 		t.Fatalf("the rejected key was kept: %v", kept)
@@ -168,54 +145,22 @@ func TestSetupWithAKey(t *testing.T) {
 	app.WaitFor("id:model", 5*time.Second)
 	app.Press("id:ai-test")
 	app.WaitFor("id:ai-current", 5*time.Second)
-	if f.used.Env["KIT_API_KEY"] != "good" {
+	if f.used.Key != "good" {
 		t.Fatal("the stored key was not used")
 	}
 }
 
-func TestSetupWithASignedOutCLI(t *testing.T) {
-	f := &fakeAI{clis: []models.Installed{{Agent: agentCodex, Executable: "/bin/codex", Version: "0.159.1"}}}
-	app := startApp(t, f, false)
-	app.Press("id:nav-settings")
-	app.WaitFor("id:source-codex", 5*time.Second)
-	app.Press("id:source-codex")
-	app.WaitFor("id:ai-signin", 5*time.Second)
-	app.Press("id:ai-signin")
-	app.WaitFor("id:model", 5*time.Second)
-	app.Press("id:ai-test")
-	app.WaitFor("id:ai-current", 5*time.Second)
-	if f.used.Agent != agentCodex || len(f.used.Env) != 0 {
-		t.Fatalf("the prompt went through %+v, want Codex as the user has it", f.used)
-	}
-}
-
-func TestSetupWithACLIThatListsNoModels(t *testing.T) {
-	f := &fakeAI{signedIn: true, clis: []models.Installed{{Agent: agentClaude, Executable: "/bin/claude", Version: "2.1.358"}}}
-	app := startApp(t, f, false)
-	app.Press("id:nav-settings")
-	app.WaitFor("id:source-claude", 5*time.Second)
-	app.Press("id:source-claude")
-	app.WaitFor("id:ai-test", 5*time.Second)
-	app.Press("id:ai-test")
-	app.WaitFor("id:ai-current", 5*time.Second)
-}
-
 // A key belongs to the service it was pasted for.
 func TestKeyDoesNotFollowToAnotherService(t *testing.T) {
-	f := &fakeAI{version: "v1.12.0", clis: []models.Installed{{Agent: agentCodex, Executable: "/bin/codex", Version: "0.159.1"}}}
-	app := startApp(t, f, false)
+	app := startApp(t, &fakeAI{version: "v1.12.0"}, false)
 	app.Press("id:nav-settings")
 	app.WaitFor("id:key", 5*time.Second)
+	app.Type("id:key", "deepseek-key")
 	app.Press("id:provider")
 	app.WaitFor("id:provider-openai", 5*time.Second)
 	app.Press("id:provider-openai")
-	app.Type("id:key", "openai-key")
-	app.Press("id:source-codex")
-	app.WaitFor("id:ai-signin", 5*time.Second)
-	app.Press("id:source-key") // back at the first service, DeepSeek
-	app.WaitFor("id:key", 5*time.Second)
 	if app.Enabled("id:ai-next") {
-		t.Fatal("the key for OpenAI would go to DeepSeek")
+		t.Fatal("the key for DeepSeek would go to OpenAI")
 	}
 }
 
@@ -259,7 +204,7 @@ func TestAnswerMail(t *testing.T) {
 // DeepSeek refusing a made-up key.
 func TestOfficialPi(t *testing.T) {
 	if os.Getenv("KIT_PI_DOWNLOAD") == "" {
-		t.Skip("set KIT_PI_DOWNLOAD and KIT_MODELS_BIN to install the official release")
+		t.Skip("set KIT_PI_DOWNLOAD to install the official release")
 	}
 	open := openEngine(t.TempDir())
 	var e *engine
@@ -276,13 +221,13 @@ func TestOfficialPi(t *testing.T) {
 	app.Press("id:ai-next")
 	app.WaitFor("id:model", 30*time.Second)
 	app.Press("id:model")
-	app.WaitFor("id:model-deepseek/deepseek-flash", 5*time.Second)
+	app.WaitFor("id:model-deepseek-flash", 5*time.Second)
 	if app.Exists("text:GLM") {
 		t.Fatal("offers another service's models")
 	}
-	app.Press("id:model-deepseek/deepseek-flash")
+	app.Press("id:model-deepseek-flash")
 	app.Press("id:ai-test")
-	app.WaitFor("text:金鑰或帳號無效", time.Minute)
+	app.WaitFor("text:金鑰無效", time.Minute)
 	if kept := app.Secrets.Items(); len(kept) != 0 {
 		t.Fatal("the refused key was kept")
 	}
@@ -300,12 +245,8 @@ func checkProviders(t *testing.T, e *engine) {
 		wg.Go(func() {
 			slots <- struct{}{}
 			defer func() { <-slots }()
-			c, err := models.PiKey(models.Installed{Agent: agentPi, Executable: executable}, e.providerHome("check-"+p.id), p.id, "x")
-			if err != nil {
-				t.Error(err)
-				return
-			}
-			if list, err := e.agents.Models(t.Context(), c); err != nil || len(list) == 0 {
+			c := models.Connection{Executable: executable, Home: e.providerHome("check-" + p.id), Provider: p.id, Key: "x"}
+			if list, err := c.Models(t.Context()); err != nil || len(list) == 0 {
 				t.Errorf("Pi %s has no models for %s: %v", version, p.id, err)
 			}
 		})

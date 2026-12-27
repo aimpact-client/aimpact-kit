@@ -57,7 +57,6 @@ aiStartFailed: AI 元件無法啟動
 aiConnected: 已連接
 aiChange: 變更
 aiModel: 模型
-aiModelDefault: 使用預設模型
 aiModelPick: 選擇模型
 aiModelSearch: 搜尋模型
 aiModelNone: 找不到符合的模型
@@ -69,12 +68,7 @@ aiServiceNone: 找不到符合的服務商
 aiKey: API 金鑰
 aiKeyPlaceholder: 貼上金鑰
 aiKeyStored: 已儲存，留空就沿用
-aiKeyNote: 金鑰只存在這台電腦的系統鑰匙圈。
-aiSource: AI 來源
-aiSourceKey: 使用 API 金鑰
-aiSourceKeyDetail: 建議選這項。向 AI 服務商申請金鑰後貼上即可。
-aiSourceNative: "使用這台電腦上的 {name}"
-aiSourceNativeDetail: "沿用 {name} 目前的帳號，版本 {version}"
+aiKeyNote: 請先向服務商申請金鑰。金鑰只存在這台電腦的系統鑰匙圈。
 aiStepPi: 安裝 Pi
 aiStepKey: 貼上金鑰
 aiStepModel: 選擇模型
@@ -89,19 +83,14 @@ aiPiLatest: 已是最新版
 aiPiFailed: 安裝沒有完成，原來的版本沒有變動。請檢查網路後重試。
 aiNext: 下一步
 aiBack: 上一步
-aiSignIn: "登入 {name}"
-aiSignInDetail: 會開啟瀏覽器，登入後回到這裡。
-aiSignInClaude: Claude Code 尚未登入。請先在 Claude Code 裡登入，再回來重試。
 aiChecking: 正在檢查…
-aiSigningIn: 請在瀏覽器完成登入…
 aiTesting: 正在試跑…
 aiConsent: "處理客服信件時，信件內容會送到 {name}。"
-aiConsentPick: 選好模型後，這裡會顯示信件會送到哪一家。
 aiTest: 同意並試跑
 aiSaved: AI 已連接
-errorAuth: 金鑰或帳號無效。請重新貼上金鑰，或重新登入。
-errorQuota: 額度已用完。請到服務商加值，或改用其他來源。
+errorAuth: 金鑰無效。請確認服務商選對了，再重新貼上金鑰。
+errorQuota: 額度已用完。請到服務商加值，或改用其他服務商。
 errorTimeout: 等候太久沒有回應，請重試。
-errorUnavailable: 目前無法使用這個來源，請檢查網路後重試。
+errorUnavailable: 服務商暫時無法使用，請稍後重試。
 errorSecrets: 無法存取系統鑰匙圈，金鑰沒有儲存。
 errorOther: 沒有成功，請重試。

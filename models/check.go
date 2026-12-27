@@ -17,7 +17,7 @@ import (
 // prompt against a model service on this computer and fails if Pi offers the
 // model a tool or adds rules from its settings. Use it before a Pi is first
 // used, and again after every update.
-func (r *Runtime) CheckPi(ctx context.Context, executable string) error {
+func CheckPi(ctx context.Context, executable string) error {
 	const rule, mail = "RULE-FROM-SETTINGS", "MAIL-FROM-CUSTOMER"
 	requests := make(chan string, 8)
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -51,9 +51,8 @@ func (r *Runtime) CheckPi(ctx context.Context, executable string) error {
 			return err
 		}
 	}
-	answer, err := r.Complete(ctx, Connection{pi, executable, map[string]string{
-		"PI_CODING_AGENT_DIR": home, "NO_PROXY": "127.0.0.1",
-	}, "kit"}, Prompt{Instructions: "x", Text: mail, Model: "kit/check"})
+	c := Connection{Executable: executable, Home: home, Provider: "kit", Key: "none", env: []string{"NO_PROXY=127.0.0.1"}}
+	answer, err := c.Complete(ctx, Prompt{Instructions: "x", Text: mail, Model: "check"})
 	if err != nil {
 		return err
 	}
