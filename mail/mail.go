@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -35,8 +37,19 @@ type Thread struct {
 // Age is how long the customer has waited.
 func (t Thread) Age(now time.Time) time.Duration { return now.Sub(time.Unix(t.Received, 0)) }
 
+// Asks is the customer's last message, which an answer answers.
+func (t Thread) Asks() string {
+	for _, m := range slices.Backward(t.Messages) {
+		if !m.FromShop {
+			return m.ID
+		}
+	}
+	return ""
+}
+
 // Message is one mail of a conversation.
 type Message struct {
+	ID       string `json:"id"`
 	From     string `json:"sender"`
 	FromShop bool   `json:"from_shop"`
 	Body     string `json:"body"`
@@ -59,12 +72,12 @@ const (
 
 // Reply is a direction the owner can take, and the answer written for it.
 type Reply struct {
-	Direction string `json:"direction"`
+	Direction string `json:"direction"` // "" for the one that people write by themselves
 	Draft     string `json:"draft"`
 	Version   int    `json:"version"`
 }
 
-// Mood is how the customer feels.
+// Mood is how the customer feels, or "" before the AI has read the mail.
 type Mood string
 
 const (
@@ -73,14 +86,14 @@ const (
 	Upset  Mood = "upset"
 )
 
-// ErrNotFound is for a thread that is gone, or that is not for this person.
-var ErrNotFound = errors.New("mail: no such thread")
+// ErrNotFound is for what is not there, or not for this person to know about.
+var ErrNotFound = errors.New("mail: not found")
 
-// Conflict means that somebody saved a newer draft, or that the thread is no
-// longer Open. Nothing was changed.
+// Conflict means that the thread is no longer as the person saw it: there is a
+// newer draft or message, or it is not Open. Nothing was changed.
 type Conflict struct{ Thread Thread } // as it is now
 
-func (*Conflict) Error() string { return "mail: the draft was changed elsewhere" }
+func (*Conflict) Error() string { return "mail: the thread was changed elsewhere" }
 
 // Hub is the company's hub. HTTP signs its requests in.
 type Hub struct {
@@ -90,23 +103,32 @@ type Hub struct {
 	tag string // of the last list
 }
 
-// List returns the mail without its text, newest first. changed is false when
-// nothing is new since the last call. Call it from one goroutine at a time.
-func (h *Hub) List(ctx context.Context) (threads []Thread, changed bool, err error) {
+// List is the mail without its text, newest first.
+type List struct {
+	Threads []Thread
+	Changed bool      // false when nothing is new since the last call, and Threads is empty
+	Synced  time.Time // the last time that all of Gmail's mail was here, zero without a mailbox
+}
+
+// List returns the mail. Call it from one goroutine at a time.
+func (h *Hub) List(ctx context.Context) (List, error) {
+	var list List
 	response, err := h.do(ctx, http.MethodGet, "/threads", nil, h.tag)
 	if err != nil {
-		return nil, false, err
+		return list, err
 	}
 	defer response.Body.Close()
-	if response.StatusCode == http.StatusNotModified {
-		return nil, false, nil
+	if response.StatusCode != http.StatusNotModified {
+		if err := decode(response, &list); err != nil {
+			return List{}, err
+		}
+		h.tag = response.Header.Get("ETag")
+		list.Changed = true
 	}
-	var list struct{ Threads []Thread }
-	if err := decode(response, &list); err != nil {
-		return nil, false, err
+	if at, err := strconv.ParseInt(response.Header.Get("Synced-At"), 10, 64); err == nil {
+		list.Synced = time.Unix(at, 0)
 	}
-	h.tag = response.Header.Get("ETag")
-	return list.Threads, true, nil
+	return list, nil
 }
 
 // Thread returns all of one thread.
@@ -124,12 +146,29 @@ func (h *Hub) Thread(ctx context.Context, id string) (Thread, error) {
 // thread is Open, and returns the thread after it. Otherwise the error is a
 // *Conflict.
 func (h *Hub) Save(ctx context.Context, id string, reply int, text string, version int) (Thread, error) {
+	return h.change(ctx, fmt.Sprintf("/threads/%s/replies/%d", url.PathEscape(id), reply), map[string]any{"text": text, "version": version})
+}
+
+// Confirm sends a reply on its way to Gmail, if version is still its latest and
+// message still the customer's last. Otherwise the error is a *Conflict.
+func (h *Hub) Confirm(ctx context.Context, id string, reply, version int, message string) (Thread, error) {
+	return h.change(ctx, fmt.Sprintf("/threads/%s/replies/%d/confirmed", url.PathEscape(id), reply), map[string]any{"version": version, "message": message})
+}
+
+// Close closes a thread or opens it again, if message is still the customer's
+// last and no answer is on its way. Otherwise the error is a *Conflict.
+func (h *Hub) Close(ctx context.Context, id string, closed bool, message string) (Thread, error) {
+	return h.change(ctx, "/threads/"+url.PathEscape(id)+"/closed", map[string]any{"closed": closed, "message": message})
+}
+
+// change writes to a thread and returns it as it is afterwards.
+func (h *Hub) change(ctx context.Context, path string, what any) (Thread, error) {
 	var t Thread
-	body, err := json.Marshal(map[string]any{"text": text, "version": version})
+	body, err := json.Marshal(what)
 	if err != nil {
 		return t, err
 	}
-	response, err := h.do(ctx, http.MethodPut, fmt.Sprintf("/threads/%s/replies/%d", url.PathEscape(id), reply), body, "")
+	response, err := h.do(ctx, http.MethodPut, path, body, "")
 	if err != nil {
 		return t, err
 	}
@@ -183,6 +222,8 @@ func (b *cancelBody) Close() error {
 func decode(response *http.Response, into any) error {
 	switch response.StatusCode {
 	case http.StatusOK:
+	case http.StatusNoContent:
+		return nil
 	case http.StatusNotFound:
 		return ErrNotFound
 	default:
