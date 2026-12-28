@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { page } from "./page.ts";
+import { iconImage, manifest, page } from "./page.ts";
 
 export interface Env {
   DB: D1Database;
@@ -59,6 +59,10 @@ export default {
     switch (route) {
       case "GET /":
         return page();
+      case "GET /manifest.webmanifest":
+        return manifest();
+      case "GET /icon.png":
+        return iconImage();
       case "GET /me":
         return whoami(env.DB, me);
       case "GET /threads":

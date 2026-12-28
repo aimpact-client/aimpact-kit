@@ -4,6 +4,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>客服</title>
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="apple-touch-icon" href="/icon.png">
 <style nonce="NONCE">
   :root { --bg: #f5f5f4; --card: #fff; --text: #1c1917; --muted: #6b6661; --line: #e2dfdc; --accent: #1d5fd1; --on-accent: #fff; --warn: #9a5200; --bad: #b4231d; --good: #1f7a3f; }
   @media (prefers-color-scheme: dark) { :root { --bg: #161514; --card: #211f1e; --text: #f3f1ef; --muted: #a8a29d; --line: #383533; --accent: #7eaaf7; --on-accent: #10203c; --warn: #f0b35e; --bad: #ff8f87; --good: #7fd49b; } }
@@ -169,6 +171,7 @@
       const response = await ask("/threads/" + encodeURIComponent(id) + "/replies/" + at, {
         method: "PUT", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text, version: open.replies[at].version }),
+        keepalive: document.hidden && text.length < 20000, // browsers limit what may outlive a page to 64 KB
       });
       if (response.status === 409) { theirs = await response.json(); $("status").textContent = "還沒儲存"; }
       else if (!response.ok) throw new Error(response.status);
@@ -182,22 +185,28 @@
     if (dirty && !theirs) timer = setTimeout(save, 800);
   }
 
+  // An answer that a save has overtaken holds an older draft.
+  const older = (thread) => thread.replies.some((reply, i) => reply.version < open.replies[i]?.version);
+
   async function poll() {
     if (document.hidden && threads) return;
     try {
       const response = await ask("/threads", { headers: tag ? { "If-None-Match": tag } : {} });
+      if (!response.ok && response.status !== 304) throw new Error(response.status);
       if (response.status === 200) {
-        tag = response.headers.get("ETag");
+        let current = !open; // or else ask again next time
         threads = (await response.json()).threads;
         if (!open) showList();
         else if (!dirty && !saving && !theirs) {
           const id = open.id, fresh = await ask("/threads/" + encodeURIComponent(id));
           if (fresh.status === 404) location.hash = "";
-          else if (fresh.ok) {
+          else if (!fresh.ok) throw new Error(fresh.status);
+          else {
             const thread = await fresh.json();
-            if (open && open.id === id && !dirty && !saving) { open = thread; n ??= open.chosen; showThread(); }
+            if (open && open.id === id && !dirty && !saving && !older(thread)) { open = thread; n ??= open.chosen; showThread(); current = true; }
           }
         }
+        if (current) tag = response.headers.get("ETag");
       }
       if ($("status").textContent.startsWith("離線")) $("status").textContent = "";
     } catch { $("status").textContent = "離線，顯示的是先前的內容"; }

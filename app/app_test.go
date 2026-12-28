@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -254,6 +255,57 @@ func TestSharedDraft(t *testing.T) {
 	app.WaitUntil(5*time.Second, func() bool {
 		now, _ := box.Thread(t.Context(), "size")
 		return now.Replies[1].Draft == "桌面又寫"
+	})
+}
+
+// slowMail is a mailbox on a bad connection.
+type slowMail struct {
+	*demoMail
+	fail atomic.Int32                  // so many reads of a thread fail
+	hold atomic.Pointer[chan struct{}] // the next one answers once this is closed
+}
+
+func (s *slowMail) Thread(ctx context.Context, id string) (mail.Thread, error) {
+	if s.fail.Add(-1) >= 0 {
+		return mail.Thread{}, errors.New("no connection")
+	}
+	t, err := s.demoMail.Thread(ctx, id)
+	if hold := s.hold.Swap(nil); hold != nil {
+		<-*hold
+	}
+	return t, err
+}
+
+func TestBadConnection(t *testing.T) {
+	box := &slowMail{demoMail: newDemoMail(time.Now())}
+	box.fail.Store(1)
+	app := startShared(t, box)
+	app.Press("id:nav-service")
+	app.WaitFor("id:threads >> text:林小姐", 5*time.Second)
+	app.Press("id:threads >> text:林小姐")
+	app.WaitFor("id:directions", 8*time.Second) // the first read failed
+	app.Press("id:directions >> text:同意退款")
+
+	// A read that began before a save and ends after it.
+	hold := make(chan struct{})
+	box.hold.Store(&hold)
+	if _, err := box.Save(t.Context(), "late", 0, "別封信", 0); err != nil {
+		t.Fatal(err)
+	}
+	app.WaitUntil(8*time.Second, func() bool { return box.hold.Load() == nil })
+	app.Clear("id:draft")
+	app.Type("id:draft", "最新的內容")
+	app.WaitUntil(5*time.Second, func() bool {
+		now, _ := box.demoMail.Thread(t.Context(), "size")
+		return now.Replies[1].Draft == "最新的內容"
+	})
+	close(hold)
+	until := time.Now().Add(time.Second)
+	app.WaitUntil(2*time.Second, func() bool {
+		if got := app.Find("id:draft").Text; got != "最新的內容" {
+			t.Fatalf("the draft went back to %q", got)
+		}
+		return time.Now().After(until)
 	})
 }
 

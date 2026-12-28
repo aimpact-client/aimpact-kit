@@ -90,6 +90,8 @@ type desk struct {
 	selected *ui.Selection
 	// full holds the threads that were opened, with their text.
 	full *core.Signal[map[string]mail.Thread]
+	// stale holds the threads to read again, until that works.
+	stale map[string]bool
 	// direction is by thread, so going back to one finds it as it was left.
 	direction *core.Signal[map[string]int]
 	edits     *core.Signal[map[draftKey]edit]
@@ -118,6 +120,7 @@ func newDesk(app *core.Scope, box mailbox, demo bool) *desk {
 		filter:    core.NewSignal(app, filterAll),
 		selected:  ui.NewSelection(app, false),
 		full:      core.NewSignalFunc(app, map[string]mail.Thread{}, nil),
+		stale:     map[string]bool{},
 		direction: core.NewSignalFunc(app, map[string]int{}, nil),
 		edits:     core.NewSignalFunc(app, map[draftKey]edit{}, nil),
 	}
@@ -146,10 +149,13 @@ func (d *desk) follow(ctx context.Context) {
 				for _, t := range threads {
 					if known, ok := d.full.GetUntracked()[t.ID]; ok {
 						full[t.ID] = known
-						d.fetch(t.ID)
+						d.stale[t.ID] = true
 					}
 				}
 				d.full.Set(full)
+			}
+			for id := range d.stale {
+				d.fetch(id)
 			}
 			for key, e := range d.edits.GetUntracked() {
 				if e.failed {
@@ -165,18 +171,31 @@ func (d *desk) follow(ctx context.Context) {
 	}
 }
 
-// fetch reads all of a thread.
+// fetch reads all of a thread. If that fails, follow tries again.
 func (d *desk) fetch(id string) {
+	d.stale[id] = true
 	go func() {
 		t, err := d.box.Thread(d.app.Context(), id)
-		if err != nil {
-			return // the list says whether the thread is gone or the hub is out of reach
-		}
-		d.app.Post(func() { d.keep(t) })
+		d.app.Post(func() {
+			if err == nil {
+				d.keep(t)
+			}
+			if err == nil || errors.Is(err, mail.ErrNotFound) {
+				delete(d.stale, id)
+			}
+		})
 	}()
 }
 
-func (d *desk) keep(t mail.Thread) { d.full.Set(with(d.full.GetUntracked(), t.ID, t)) }
+// keep takes a thread from the hub, unless a save has overtaken that answer.
+func (d *desk) keep(t mail.Thread) {
+	for i, known := range d.full.GetUntracked()[t.ID].Replies {
+		if i < len(t.Replies) && t.Replies[i].Version < known.Version {
+			return
+		}
+	}
+	d.full.Set(with(d.full.GetUntracked(), t.ID, t))
+}
 
 // chosen is the reply being worked on, here or else on another device, or -1.
 func (d *desk) chosen(t mail.Thread) int {
