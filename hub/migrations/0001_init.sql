@@ -24,7 +24,7 @@ CREATE TABLE queues (
 );
 
 -- What somebody above opened to a member. It counts only while everybody in
--- between can read the queue too: see `readable` in src/index.ts.
+-- between can read the queue too: see `readable` in src/hub.ts.
 CREATE TABLE grants (
   member_id TEXT NOT NULL REFERENCES members(id),
   queue_id TEXT NOT NULL REFERENCES queues(id),

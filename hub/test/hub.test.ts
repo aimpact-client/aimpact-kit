@@ -1,19 +1,21 @@
 import { applyD1Migrations, type D1Migration } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { beforeEach, expect, test } from "vitest";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { beforeEach, expect, test, vi } from "vitest";
+import type { Who } from "../src/access.ts";
+import { answer } from "../src/hub.ts";
 import hub from "../src/index.ts";
 
 const { DB, MIGRATIONS } = env as unknown as { DB: D1Database; MIGRATIONS: D1Migration[] };
 
-/** Calls the hub as Access would for somebody signed in with this address, or with this identity. */
-async function call(who: string | CloudflareAccessIdentity | undefined, method: string, path: string, body?: unknown, headers: Record<string, string> = {}, db = DB) {
-  const access = who ? { aud: "hub", getIdentity: async () => (typeof who === "string" ? { email: who } : who) } : undefined;
+/** Calls the hub for somebody whom Access let in, by address or as this. */
+async function call(who: string | Who, method: string, path: string, body?: unknown, headers: Record<string, string> = {}, db = DB) {
   const request = new Request(`https://hub.test${path}`, {
     method,
     body: body === undefined ? undefined : JSON.stringify(body),
     headers: { ...(body !== undefined && { "Content-Type": "application/json" }), ...headers },
   });
-  const response = await hub.fetch(request, { DB: db }, { access } as unknown as ExecutionContext);
+  const response = await answer(request, db, typeof who === "string" ? { email: who } : who);
   const text = await response.text();
   return { status: response.status, etag: response.headers.get("ETag"), text, json: text ? JSON.parse(text) : undefined };
 }
@@ -62,22 +64,45 @@ test("each level reads what was opened to it", async () => {
   expect(await threads(bob)).toEqual(["tb"]);
 });
 
-test("nobody gets in without Access, or without being a member", async () => {
-  expect((await call(undefined, "GET", "/threads")).status).toBe(401);
-  expect((await call("stranger@example.com", "GET", "/threads")).status).toBe(403);
+test("only what Access signed for this hub gets in", async () => {
+  const team = "https://shop.cloudflareaccess.com";
+  const ours = await generateKeyPair("RS256");
+  const stranger = await generateKeyPair("RS256");
+  const jwk = { ...(await exportJWK(ours.publicKey)), kid: "1", alg: "RS256" };
+  const certs = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+    expect(String(url)).toBe(`${team}/cdn-cgi/access/certs`);
+    return Response.json({ keys: [jwk] });
+  });
+  const token = (claims: Record<string, unknown>, { key = ours.privateKey, issuer = team, audience = "hub", until = "1m" } = {}) =>
+    new SignJWT(claims).setProtectedHeader({ alg: "RS256", kid: "1" }).setIssuedAt().setIssuer(issuer).setAudience(audience).setExpirationTime(until).sign(key);
+  const me = async (jwt: string | undefined, access: { aud: string } | undefined = { aud: "hub" }, ACCESS_TEAM = team) => {
+    const request = new Request("https://hub.test/me", { headers: jwt ? { "Cf-Access-Jwt-Assertion": jwt } : {} });
+    const response = await hub.fetch(request, { DB, ACCESS_TEAM }, { access } as unknown as ExecutionContext);
+    return { status: response.status, ...(await response.json<{ id?: string }>()) };
+  };
+  await run("UPDATE members SET token_id = 'sync.access' WHERE id = 'boss'");
+
+  expect(await me(await token({ email: amy, sub: "1" }))).toMatchObject({ status: 200, id: "amy" });
+  expect(await me(await token({ common_name: "sync.access", sub: "" }))).toMatchObject({ status: 200, id: "boss" });
+  expect((await me(await token({ common_name: "other.access", sub: "" }))).status).toBe(403);
+  expect((await me(await token({ email: "stranger@example.com" }))).status).toBe(403);
+  expect((await me(await token({ sub: "" }))).status).toBe(401);
+  expect((await me(undefined)).status).toBe(401);
+
+  const boss1 = { email: boss };
+  const withoutAccess = await hub.fetch(new Request("https://hub.test/me", { headers: { "Cf-Access-Jwt-Assertion": await token(boss1) } }), { DB, ACCESS_TEAM: team }, {} as ExecutionContext);
+  expect(withoutAccess.status).toBe(401);
+  await expect(me(await token(boss1, { key: stranger.privateKey }))).rejects.toThrow(/signature/);
+  await expect(me(await token(boss1, { issuer: "https://other.cloudflareaccess.com" }))).rejects.toThrow(/"iss"/);
+  await expect(me(await token(boss1, { audience: "another app" }))).rejects.toThrow(/"aud"/);
+  await expect(me(await token(boss1, { until: "-1m" }))).rejects.toThrow(/"exp"/);
+  await expect(me(await token(boss1), { aud: "hub" }, "")).rejects.toThrow();
+  certs.mockRestore();
 });
 
-test("the admin's computer signs in as the owner with its own token, and with no other", async () => {
+test("only the owner has a token, and nobody is shown it", async () => {
   await run("UPDATE members SET token_id = 'sync.access' WHERE id = 'boss'");
-  const status = async (who: CloudflareAccessIdentity) => (await call(who, "GET", "/me")).status;
-  const token = { service_token_status: true, service_token_id: "sync.access" };
-  expect((await call(token, "GET", "/me")).json).toMatchObject({ id: "boss", queues: { length: 4 } });
-
-  expect(await status({ ...token, service_token_id: "other.access" })).toBe(403);
-  expect(await status({ ...token, service_token_id: "other.access", email: boss })).toBe(403);
-  expect(await status({ service_token_status: true })).toBe(401);
-  expect(await status({ service_token_status: false, service_token_id: "sync.access" })).toBe(401);
-  expect(await status({})).toBe(401);
+  expect((await call({ token: "sync.access" }, "GET", "/me")).json).toMatchObject({ id: "boss", queues: { length: 4 } });
   await expect(run("UPDATE members SET token_id = 'ann.access' WHERE id = 'ann'")).rejects.toThrow(/CHECK/);
   expect((await call(boss, "GET", "/members")).text).not.toContain("sync.access");
 });
@@ -256,8 +281,7 @@ test("another site cannot write with a member's sign-in", async () => {
 });
 
 test("the page for phones runs its own script and no other", async () => {
-  const access = { aud: "hub", getIdentity: async () => ({ email: amy }) };
-  const response = await hub.fetch(new Request("https://hub.test/"), { DB }, { access } as unknown as ExecutionContext);
+  const response = await answer(new Request("https://hub.test/"), DB, { email: amy });
   const nonce = /<script nonce="([^"]+)"/.exec(await response.text())![1];
   expect(response.headers.get("Content-Security-Policy")).toContain(`script-src 'nonce-${nonce}'`);
 });
