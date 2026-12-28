@@ -8,6 +8,7 @@ Gmail, drafts replies with the shop's own AI account and never sends mail.
 | `app/` | The desktop window, built with [NSGo](https://nsgo.dev) and its `ui` components |
 | `models/` | Runs prompts through Pi with the user's API key and no tools, and checks each new Pi |
 | `pi/` | Installs and updates the official standalone Pi |
+| `gmail-check/` | Tells whether a sign-in to Gmail outlasts the seven days of a project in Testing |
 | `gmail-mcp/` | Gmail MCP server for Cloudflare Workers: search, read, draft and label |
 | `hub/` | Worker and D1 database the company shares: who may read which mail, and the drafts |
 | `mail/` | Reads that mail from the hub for the app, and saves drafts to it |
