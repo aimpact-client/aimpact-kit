@@ -23,6 +23,13 @@ const ann = "ann@shop.test"; // manages shop A
 const amy = "amy@shop.test"; // works for Ann
 const bob = "bob@shop.test"; // manages shop B
 
+const shop = "The shop";
+const insertMessage = (id: string, thread: string, from: string, body: string, at: number) =>
+  `INSERT INTO messages (id, thread_id, from_shop, from_name, from_address, reply_to, body, sent_at)
+   VALUES ('${id}', '${thread}', ${from === shop ? 1 : 0}, '${from}', '${from}@example.com', '${from}+reply@example.com', '${body}', ${at})`;
+const run = (sql: string) => DB.prepare(sql).run();
+const listed = async (email: string, id: string) => (await call(email, "GET", "/threads")).json.threads.find((t: { id: string }) => t.id === id);
+
 const threads = async (email: string) => (await call(email, "GET", "/threads")).json.threads.map((t: { id: string }) => t.id).sort();
 
 beforeEach(async () => {
@@ -30,17 +37,19 @@ beforeEach(async () => {
   await DB.batch(
     [
       "PRAGMA defer_foreign_keys = on",
-      "DELETE FROM log", "DELETE FROM grants", "DELETE FROM replies", "DELETE FROM threads", "DELETE FROM queues", "DELETE FROM members",
+      "DELETE FROM log", "DELETE FROM grants", "DELETE FROM replies", "DELETE FROM gmail_drafts", "DELETE FROM messages", "DELETE FROM threads", "DELETE FROM queues", "DELETE FROM members",
       `INSERT INTO members (id, email, name, parent_id, manages) VALUES
         ('boss', '${boss}', 'Secret Boss', NULL, 1), ('ann', '${ann}', 'Ann', 'boss', 1),
         ('amy', '${amy}', 'Amy', 'ann', 0), ('bob', '${bob}', 'Bob', 'boss', 1)`,
       "INSERT INTO queues (id, name) VALUES ('a', 'Shop A'), ('a2', 'Shop A returns'), ('b', 'Shop B'), ('money', 'Secret revenue')",
       "INSERT INTO grants (member_id, queue_id) VALUES ('ann', 'a'), ('ann', 'a2'), ('amy', 'a'), ('bob', 'b')",
-      `INSERT INTO threads (id, queue_id, sender, reply_to, subject, intent, need, mood, body, received_at) VALUES
-        ('ta', 'a', 'Lin', 'lin@example.com', 'Size', 'exchange', 'Larger size', 'upset', 'Too small', 1),
-        ('ta2', 'a2', 'Wu', 'wu@example.com', 'Return', 'return', 'Money back', 'calm', 'Broken', 2),
-        ('tb', 'b', 'Chen', 'chen@example.com', 'Order', 'status', 'Where it is', 'urgent', 'Where is it', 3),
-        ('tm', 'money', 'Bank', 'bank@example.com', 'Secret income', 'other', 'Secret', 'calm', 'Secret amount', 4)`,
+      `INSERT INTO threads (id, queue_id, subject, intent, need, mood) VALUES
+        ('ta', 'a', 'Size', 'exchange', 'Larger size', 'upset'), ('ta2', 'a2', 'Return', 'return', 'Money back', 'calm'),
+        ('tb', 'b', 'Order', 'status', 'Where it is', 'urgent'), ('tm', 'money', 'Secret income', 'other', 'Secret', 'calm')`,
+      insertMessage("ma", "ta", "Lin", "Too small", 10),
+      insertMessage("ma2", "ta2", "Wu", "Broken", 20),
+      insertMessage("mb", "tb", "Chen", "Where is it", 30),
+      insertMessage("mm", "tm", "Secret Bank", "Secret amount", 40),
       "INSERT INTO replies (thread_id, n, direction, draft) VALUES ('ta', 0, 'Exchange', 'We will'), ('ta', 1, 'Refund', 'We refund'), ('tm', 0, 'Secret', 'Secret')",
     ].map((sql) => DB.prepare(sql)),
   );
@@ -135,7 +144,8 @@ test("the answer to a save holds that save, whatever comes right after it", asyn
 });
 
 test("an address names what it says, or nothing", async () => {
-  await DB.prepare("INSERT INTO threads SELECT '信 1/2', queue_id, sender, reply_to, subject, intent, need, mood, body, received_at, 0, NULL FROM threads WHERE id = 'ta'").run();
+  await run("INSERT INTO threads SELECT '信 1/2', queue_id, subject, intent, need, mood, NULL, NULL FROM threads WHERE id = 'ta'");
+  await run(insertMessage("m9", "信 1/2", "Lin", "Hi", 60));
   expect((await call(amy, "GET", `/threads/${encodeURIComponent("信 1/2")}`)).json.id).toBe("信 1/2");
   for (const path of ["/threads/%", "/threads/ta/replies/", "/threads/ta/replies/-1", "/threads/ta/replies/0.0", "/threads/ta/replies/9"]) {
     expect((await call(amy, "PUT", path, { text: "x", version: 0 })).status, path).toBe(404);
@@ -160,9 +170,44 @@ test("removing somebody moves their people up and opens nothing to them", async 
   expect((await call(boss, "GET", "/members")).json.below.map((m: { id: string; under: string }) => [m.id, m.under])).toEqual([["amy", "boss"], ["bob", "boss"]]);
 });
 
-test("a draft that waits in Gmail is not changed any more", async () => {
-  await DB.prepare("UPDATE threads SET drafted = 1 WHERE id = 'ta'").run();
-  expect((await call(amy, "PUT", "/threads/ta/replies/0", { text: "x", version: 0 })).status).toBe(409);
+test("a conversation reads in order, and waits since the first message without an answer", async () => {
+  await run(insertMessage("m3", "ta", "Lin", "Any news?", 60)); // read before the older ones
+  await run(insertMessage("m2", "ta", "Lin", "Still too small", 50));
+  await run(insertMessage("m1", "ta", shop, "Which size?", 10)); // in the same second as the first
+  const { json } = await call(amy, "GET", "/threads/ta");
+  expect(json.messages.map((m: { body: string; from_shop: boolean }) => [m.body, m.from_shop])).toEqual([
+    ["Which size?", true], ["Too small", false], ["Still too small", false], ["Any news?", false],
+  ]);
+  expect(json).toMatchObject({ sender: "Lin", reply_to: "Lin+reply@example.com", received_at: 10, state: "open" });
+
+  await run(insertMessage("mab", "ta", shop, "Large then?", 10)); // right after "Too small", which it answers
+  expect(await listed(amy, "ta")).toMatchObject({ received_at: 50, state: "open" });
+  await run(insertMessage("m4", "ta", shop, "On its way", 70));
+  expect(await listed(amy, "ta")).toMatchObject({ sender: "Lin", state: "answered" });
+});
+
+test("a confirmed answer locks the drafts until the customer writes again", async () => {
+  const save = async (version: number) => (await call(amy, "PUT", "/threads/ta/replies/0", { text: "x", version })).status;
+  await run("INSERT INTO gmail_drafts (message_id, text) VALUES ('ma', 'We will')");
+  expect((await listed(amy, "ta")).state).toBe("queued");
+  expect(await save(0)).toBe(409);
+
+  await run("UPDATE gmail_drafts SET draft_id = 'g', done_at = 50 WHERE message_id = 'ma'");
+  expect((await listed(amy, "ta")).state).toBe("drafted");
+  expect(await save(0)).toBe(409);
+
+  await run(insertMessage("m2", "ta", "Lin", "One more thing", 60));
+  expect((await listed(amy, "ta")).state).toBe("open");
+  expect(await save(0)).toBe(200);
+});
+
+test("a closed conversation leaves the list, and comes back when the customer writes", async () => {
+  await run("UPDATE threads SET closed_at = 50 WHERE id = 'ta'");
+  expect(await listed(amy, "ta")).toBeUndefined();
+  await run(insertMessage("m1", "ta", shop, "Goodbye", 60));
+  expect((await call(amy, "GET", "/threads/ta")).json.state).toBe("closed");
+  await run(insertMessage("m2", "ta", "Lin", "Hello again", 70));
+  expect((await listed(amy, "ta")).state).toBe("open");
 });
 
 test("clients learn of changes to what they read, and of nothing else", async () => {
@@ -173,8 +218,21 @@ test("clients learn of changes to what they read, and of nothing else", async ()
   await call(boss, "PUT", "/threads/tm/replies/0", { text: "secret work", version: 0 });
   expect((await again()).status).toBe(304);
 
+  await run(insertMessage("mm2", "tm", "Secret Bank", "More", 50));
+  expect((await again()).status).toBe(304);
+
   await call(ann, "PUT", "/threads/ta/replies/0", { text: "new", version: 0 });
   expect((await again()).status).toBe(200);
+  for (const change of [
+    insertMessage("m2", "ta", "Lin", "One more thing", 60),
+    "INSERT INTO gmail_drafts (message_id, text) VALUES ('m2', 'x')",
+    "UPDATE gmail_drafts SET draft_id = 'g', done_at = 70",
+    "DELETE FROM gmail_drafts",
+  ]) {
+    const { etag } = await call(amy, "GET", "/threads");
+    await run(change);
+    expect((await call(amy, "GET", "/threads", undefined, { "If-None-Match": etag! })).status, change).toBe(200);
+  }
 });
 
 test("another site cannot write with a member's sign-in", async () => {

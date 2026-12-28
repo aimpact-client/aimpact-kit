@@ -5,13 +5,25 @@ INSERT INTO members (id, email, name, parent_id, manages) VALUES
   ('bob', 'bob@shop.test', '店長阿博', 'boss', 1);
 INSERT INTO queues (id, name) VALUES ('a', 'A 店'), ('returns', 'A 店退貨'), ('b', 'B 店'), ('office', '老闆信箱');
 INSERT INTO grants (member_id, queue_id) VALUES ('ann', 'a'), ('ann', 'returns'), ('amy', 'a'), ('bob', 'b');
-INSERT INTO threads (id, queue_id, sender, reply_to, subject, intent, need, mood, body, received_at, drafted) VALUES
-  ('late', 'a', '陳先生', 'chen@example.com', '訂單什麼時候會到？', '催單', '週五前要收到，問到貨時間', 'urgent', '我的訂單到現在都沒有出貨通知。這是要送人的禮物，週五前一定要收到，請問來得及嗎？', unixepoch() - 2400, 0),
-  ('bulk', 'a', '晨光咖啡', 'order@example.com', '詢問杯套大量採購價格', '詢價', '想買 500 個杯套，問價格', 'calm', '您好，我們是咖啡店，想採購 500 個杯套並印上 logo。請問單價、最低數量和交期？', unixepoch() - 10800, 0),
-  ('legal', 'a', '王先生', 'wang@example.com', '關於發票與合約問題', '其他', '詢問合約條款的責任', 'calm', '想請教貴公司合約第三條的賠償責任如何認定，以及發票抬頭能否更改。', unixepoch() - 180000, 0),
-  ('size', 'returns', '林小姐', 'lin@example.com', '外套尺寸不合想退貨', '退貨', '外套太小，想換大一號', 'upset', '我上週買的外套收到後發現 M 號太小，肩膀很緊。吊牌還在，想換 L 號。如果沒有貨就直接退款。', unixepoch() - 93600, 0),
-  ('strap', 'b', '李小姐', 'li@example.com', '背帶有替換的嗎', '諮詢', '想單買一條背帶', 'calm', '包包很好用，請問背帶可以單買嗎？', unixepoch() - 7200, 0),
-  ('rent', 'office', '房東', 'landlord@example.com', '明年租金', '其他', '談明年的租約', 'calm', '明年的租約想跟您約時間談。', unixepoch() - 3600, 0);
+INSERT INTO threads (id, queue_id, subject, intent, need, mood) VALUES
+  ('late', 'a', '訂單什麼時候會到？', '催單', '週五前要收到，問到貨時間', 'urgent'),
+  ('bulk', 'a', '詢問杯套大量採購價格', '詢價', '想買 500 個杯套，問價格', 'calm'),
+  ('legal', 'a', '關於發票與合約問題', '其他', '詢問合約條款的責任', 'calm'),
+  ('care', 'a', '請問保養方式', '諮詢', '問皮件怎麼保養', 'calm'),
+  ('size', 'returns', '外套尺寸不合想退貨', '退貨', '外套太小，想換大一號', 'upset'),
+  ('strap', 'b', '背帶有替換的嗎', '諮詢', '想單買一條背帶', 'calm'),
+  ('rent', 'office', '明年租金', '其他', '談明年的租約', 'calm');
+INSERT INTO messages (id, thread_id, from_shop, from_name, from_address, reply_to, body, sent_at) VALUES
+  ('late1', 'late', 0, '陳先生', 'chen@example.com', 'chen@example.com', '請問訂單大概什麼時候出貨？', unixepoch() - 180000),
+  ('late2', 'late', 1, '小店客服', 'shop@example.com', 'shop@example.com', '陳先生您好，預計這兩天會出貨，出貨後會再通知您。', unixepoch() - 172800),
+  ('late3', 'late', 0, '陳先生', 'chen@example.com', 'chen@example.com', '我的訂單到現在都沒有出貨通知。這是要送人的禮物，週五前一定要收到，請問來得及嗎？', unixepoch() - 2400),
+  ('bulk1', 'bulk', 0, '晨光咖啡', 'order@example.com', 'order@example.com', '您好，我們是咖啡店，想採購 500 個杯套並印上 logo。請問單價、最低數量和交期？', unixepoch() - 10800),
+  ('legal1', 'legal', 0, '王先生', 'wang@example.com', 'wang@example.com', '想請教貴公司合約第三條的賠償責任如何認定，以及發票抬頭能否更改。', unixepoch() - 180000),
+  ('care1', 'care', 0, '張小姐', 'chang@example.com', 'chang@example.com', '收到皮夾了，很喜歡！請問平常要怎麼保養？', unixepoch() - 18000),
+  ('size1', 'size', 0, '林小姐', 'lin@example.com', 'lin@example.com', '我上週買的外套收到後發現 M 號太小，肩膀很緊。吊牌還在，想換 L 號。如果沒有貨就直接退款。', unixepoch() - 93600),
+  ('strap1', 'strap', 0, '李小姐', 'li@example.com', 'li@example.com', '包包很好用，請問背帶可以單買嗎？', unixepoch() - 7200),
+  ('rent1', 'rent', 0, '房東', 'landlord@example.com', 'landlord@example.com', '明年的租約想跟您約時間談。', unixepoch() - 3600);
+INSERT INTO gmail_drafts (message_id, text, draft_id, done_at) VALUES ('care1', '張小姐您好：平常用乾布擦拭就可以了。', 'demo', unixepoch());
 INSERT INTO replies (thread_id, n, direction, draft) VALUES
   ('late', 0, '先安撫並查詢', '陳先生您好：
 
