@@ -1,0 +1,20 @@
+{
+  "context": {
+    "capability_source": "registry"
+  },
+  "worktree_strategy": {
+    "base_branch": "main",
+    "review_base": "main",
+    "merge_back": {
+      "target": "main"
+    }
+  },
+  "documentation": {
+    "language": "follow-user"
+  },
+  "internal_pr_authors": [],
+  "project_profile": {
+    "users": "none",
+    "confirmed_on": "2026-12-28"
+  }
+}
