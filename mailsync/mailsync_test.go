@@ -160,13 +160,16 @@ func TestOnlyCustomerMailLeavesGmail(t *testing.T) {
 	private, spam, form, note := b.Thread("private"), b.Thread("spam"), b.Thread("form"), b.Thread("note")
 	b.Send(private, "To a friend", "secret")
 	junk := b.Add(spam, "x@example.com", "Win", "money", []string{"SPAM"})
-	b.Add(form, "Shop <"+b.Address+">", "Contact form", "Do you ship?", []string{"SENT", "INBOX"}, "Reply-To: wu@example.com")
+	b.Add(form, "Shop <"+b.Address+">", "Contact form", "Do you ship?", []string{"SENT", "INBOX"}, "Reply-To: 吳先生 <wu@example.com>")
 	b.Add(note, "Shop <"+b.Address+">", "Note to self", "milk", []string{"SENT", "INBOX"})
 	b.sync()
 	b.hidden(private)
 	b.hidden(spam)
 	b.hidden(note)
 	b.says(form, mail.Open, "Do you ship?")
+	if got := b.thread(form); got.From != "吳先生" || got.ReplyTo != "wu@example.com" {
+		t.Fatalf("the form is from %s at %s", got.From, got.ReplyTo)
+	}
 
 	b.Receive(private, "friend@example.com", "Re: To a friend", "Now to the shop")
 	b.Label(junk, "SPAM", "INBOX")

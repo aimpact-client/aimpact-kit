@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -16,12 +17,12 @@ type demoMail struct {
 	listed  bool
 }
 
-func (d *demoMail) List(context.Context) ([]mail.Thread, bool, error) {
+func (d *demoMail) List(context.Context) (mail.List, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	changed := !d.listed
 	d.listed = true
-	return slices.Clone(d.threads), changed, nil
+	return mail.List{Threads: slices.Clone(d.threads), Changed: changed}, nil
 }
 
 func (d *demoMail) change(how func([]mail.Thread)) {
@@ -54,15 +55,46 @@ func (d *demoMail) Save(ctx context.Context, id string, reply int, text string, 
 	t.Replies[reply].Draft = text
 	t.Replies[reply].Version++
 	t.Chosen = &reply
+	return d.replace(t), nil
+}
+
+func (d *demoMail) replace(t mail.Thread) mail.Thread {
 	d.change(func(threads []mail.Thread) {
-		threads[slices.IndexFunc(threads, func(t mail.Thread) bool { return t.ID == id })] = t
+		threads[slices.IndexFunc(threads, func(other mail.Thread) bool { return other.ID == t.ID })] = t
 	})
-	return t, nil
+	return t
+}
+
+func (d *demoMail) Confirm(ctx context.Context, id string, reply, version int, message string) (mail.Thread, error) {
+	t, err := d.Thread(ctx, id)
+	if err != nil {
+		return t, err
+	}
+	if t.State != mail.Open || t.Replies[reply].Version != version || t.Asks() != message {
+		return t, &mail.Conflict{Thread: t}
+	}
+	t.State = mail.Queued
+	return d.replace(t), nil
+}
+
+func (d *demoMail) Close(ctx context.Context, id string, closed bool, message string) (mail.Thread, error) {
+	t, err := d.Thread(ctx, id)
+	if err != nil {
+		return t, err
+	}
+	if t.State == mail.Queued || t.Asks() != message {
+		return t, &mail.Conflict{Thread: t}
+	}
+	t.State = mail.Open
+	if closed {
+		t.State = mail.Closed
+	}
+	return d.replace(t), nil
 }
 
 // newDemoMail returns made-up mail for --demo and the tests.
 func newDemoMail(now time.Time) *demoMail {
-	return &demoMail{threads: []mail.Thread{
+	d := &demoMail{threads: []mail.Thread{
 		{ID: "size", From: "林小姐", ReplyTo: "lin@example.com", Subject: "外套尺寸不合想退貨", Intent: "退貨", Need: "外套太小，想換大一號", Mood: mail.Upset, State: mail.Open,
 			Received: now.Add(-26 * time.Hour).Unix(),
 			Messages: []mail.Message{
@@ -104,4 +136,10 @@ func newDemoMail(now time.Time) *demoMail {
 				{From: "張小姐", Sent: now.Add(-5 * time.Hour).Unix(), Body: "收到皮夾了，很喜歡！請問平常要怎麼保養？"},
 			}},
 	}}
+	for _, t := range d.threads {
+		for i := range t.Messages {
+			t.Messages[i].ID = t.ID + strconv.Itoa(i)
+		}
+	}
+	return d
 }

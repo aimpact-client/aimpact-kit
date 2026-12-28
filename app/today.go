@@ -28,7 +28,7 @@ func (s *state) today(cx *core.Scope) core.Node {
 		}})
 	}
 	children = append(children, core.Show{
-		When: func() bool { return !s.ai.connected() || !s.desk.connected() },
+		When: func() bool { return !s.ai.connected() || !s.company.connected() && !s.desk.demo },
 		Then: func(cx *core.Scope) core.Node {
 			return ui.FormSection{TestID: "setup", TitleFunc: func() string { return locales.TodaySetup(cx) }, Children: []core.Node{
 				ui.FormRow{Icon: lucide.Bot, Title: locales.SetupAI(cx), Detail: locales.SetupAIDetail(cx),
@@ -41,7 +41,14 @@ func (s *state) today(cx *core.Scope) core.Node {
 								OnPress: func() { s.page.Set(pageSettings) }}
 						}}},
 				ui.FormRow{Icon: lucide.Mail, Title: locales.SetupGmail(cx), Detail: locales.SetupGmailDetail(cx),
-					Control: ui.Badge{Text: locales.NotReady(cx)}},
+					Control: core.Show{When: s.company.connected,
+						Then: func(cx *core.Scope) core.Node {
+							return ui.Badge{Variant: ui.BadgeSuccess, Text: locales.Done(cx)}
+						},
+						Else: func(cx *core.Scope) core.Node {
+							return ui.Button{TestID: "setup-gmail", Size: ui.SizeSmall, Text: locales.SetupAIAction(cx),
+								OnPress: func() { s.page.Set(pageSettings) }}
+						}}},
 			}}
 		}})
 	return page(children...)

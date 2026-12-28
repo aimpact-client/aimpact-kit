@@ -37,6 +37,11 @@
   textarea { display: block; width: 100%; min-height: 220px; margin-top: 8px; padding: 12px; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 10px; resize: vertical; }
   #conflict { padding: 12px 16px; border: 1px solid var(--warn); border-radius: 10px; }
   #conflict button { color: var(--accent); font-weight: 600; margin-right: 16px; }
+  .primary { padding: 0 20px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .primary:disabled { opacity: .5; cursor: default; }
+  #editor { display: grid; gap: 8px; justify-items: start; }
+  .quiet { justify-self: start; color: var(--accent); }
+  #late { color: var(--warn); }
   .empty { text-align: center; color: var(--muted); padding: 48px 16px; }
   #detail { display: grid; gap: 16px; }
 </style>
@@ -46,6 +51,7 @@
   <span id="status" role="status"></span>
 </header>
 <main>
+  <p id="late" class="small" hidden></p>
   <div id="list"></div>
   <div id="detail" hidden>
     <div><p id="from"></p><p id="tags" class="tags"></p></div>
@@ -59,12 +65,15 @@
       <label for="draft">回信草稿</label>
       <textarea id="draft"></textarea>
       <p class="small" id="to"></p>
+      <button id="confirm" class="primary">存到 Gmail 草稿</button>
+      <p class="small">存進 Gmail 後，由有 Gmail 權限的人檢查並送出。</p>
     </div>
     <div id="conflict" role="alert" hidden>
       <p id="why"></p>
       <p id="other" class="mail"></p>
       <button id="theirs"></button><button id="mine">保留我的</button>
     </div>
+    <button id="close" class="quiet"></button>
   </div>
 </main>
 <script nonce="NONCE">
@@ -81,6 +90,7 @@
   let open = null; // the thread on screen, as the hub has it
   let n = null; // the reply being worked on
   let dirty = false, saving = null, timer = 0, theirs = null;
+  let sending = false; // a confirmation or a closing is on its way
 
   function make(name, className, text) {
     const node = document.createElement(name);
@@ -94,7 +104,9 @@
     return minutes < 1440 ? Math.floor(minutes / 60) + " 小時前" : Math.floor(minutes / 1440) + " 天前";
   }
   function tags(thread) {
-    const out = [make("span", "", thread.intent), make("span", thread.mood, moods[thread.mood])];
+    const out = []; // no intent and no mood until the AI has read the mail
+    if (thread.intent) out.push(make("span", "", thread.intent));
+    if (thread.mood) out.push(make("span", thread.mood, moods[thread.mood]));
     if (states[thread.state]) out.push(make("span", thread.state, states[thread.state][0]));
     return out;
   }
@@ -113,7 +125,7 @@
       const line = make("div", "tags");
       line.append(...tags(thread));
       const button = make("button", "thread");
-      button.append(row, make("span", "", thread.need), line);
+      button.append(row, make("span", "", thread.need || thread.subject), line);
       button.onclick = () => { location.hash = encodeURIComponent(thread.id); };
       return button;
     }));
@@ -130,13 +142,14 @@
       return node;
     }));
     if (n !== null && n >= open.replies.length) n = null;
+    if (open.replies.length === 1) n = 0;
     const answers = open.state === "open" && open.replies.length > 0;
     $("note").hidden = answers;
     $("note").textContent = states[open.state]?.[1] ?? "AI 沒有把握回答這封信，請自行回覆。";
-    $("answer").hidden = !answers;
+    $("answer").hidden = !answers || (open.replies.length === 1 && !open.replies[0].direction);
     $("pick").hidden = n !== null;
     $("directions").replaceChildren(...open.replies.map((reply, i) => {
-      const button = make("button", "", reply.direction);
+      const button = make("button", "", reply.direction || "自己寫");
       button.setAttribute("aria-pressed", String(i === n));
       // What is not saved yet belongs to the reply it was typed for.
       button.onclick = async () => { await save(); if (!theirs && !dirty) { n = i; showThread(); } };
@@ -152,7 +165,37 @@
     $("theirs").textContent = late ? "捨棄我的內容" : "用對方的版本";
     $("other").textContent = theirs?.replies[n]?.draft ?? "";
     $("other").hidden = $("mine").hidden = late;
-    $("draft").readOnly = late;
+    $("draft").readOnly = late || sending;
+    $("confirm").disabled = sending || !!theirs || !$("draft").value.trim();
+    $("close").hidden = open.state === "queued";
+    $("close").disabled = sending;
+    $("close").textContent = open.state === "closed" ? "重新打開" : "結案";
+  }
+
+  async function send(path, body, done) {
+    // The customer's last message on screen. The hub refuses when a later one
+    // came, and the answer to a save may bring that one already.
+    const message = open.messages.findLast((message) => !message.from_shop)?.id;
+    await save();
+    if (!open || dirty || theirs || sending) return;
+    const { id } = open;
+    sending = true;
+    showThread();
+    try {
+      const response = await ask("/threads/" + encodeURIComponent(id) + path(), {
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...body(), message }),
+      });
+      if (response.status !== 409 && !response.ok) throw new Error(response.status);
+      const thread = await response.json();
+      if (open?.id === id) open = thread;
+      $("status").textContent = response.ok ? done : "剛才有新的變動，請看過後再按一次";
+    } catch { $("status").textContent = "沒有完成，請再試一次"; } finally { sending = false; }
+    if (open) showThread();
+  }
+  function showLate(at) {
+    const late = at && Date.now() / 1000 - at > 600;
+    $("late").hidden = !late;
+    if (late) $("late").textContent = "上次讀取 Gmail 是 " + ago(at) + "，新信可能還沒進來。請確認老闆的電腦有開機並連上網路。";
   }
 
   async function route() {
@@ -187,9 +230,9 @@
     clearTimeout(timer);
     if (saving) return saving.then(save);
     if (!dirty || theirs) return Promise.resolve();
-    return (saving = send().finally(() => { saving = null; }));
+    return (saving = put().finally(() => { saving = null; }));
   }
-  async function send() {
+  async function put() {
     const { id } = open, at = n, text = $("draft").value;
     $("status").textContent = "正在儲存…";
     try {
@@ -217,11 +260,12 @@
   let polling = false;
   async function poll() {
     // While somebody writes, their next save says whether anything changed.
-    if (polling || dirty || saving || theirs || (document.hidden && threads)) return;
+    if (polling || dirty || saving || sending || theirs || (document.hidden && threads)) return;
     polling = true;
     try {
       const response = await ask("/threads", { headers: tag ? { "If-None-Match": tag } : {} });
       if (!response.ok && response.status !== 304) throw new Error(response.status);
+      showLate(Number(response.headers.get("Synced-At")));
       if (response.status === 200) {
         let current = !open; // or else ask again next time
         threads = (await response.json()).threads;
@@ -232,7 +276,7 @@
           else if (!fresh.ok) throw new Error(fresh.status);
           else {
             const thread = await fresh.json();
-            if (open && open.id === id && !dirty && !saving && !older(thread)) { open = thread; n ??= open.chosen; showThread(); current = true; }
+            if (open && open.id === id && !dirty && !saving && !sending && !older(thread)) { open = thread; n ??= open.chosen; showThread(); current = true; }
           }
         }
         if (current) tag = response.headers.get("ETag");
@@ -242,7 +286,12 @@
   }
 
   $("back").onclick = () => { location.hash = ""; };
-  $("draft").oninput = () => { dirty = true; $("status").textContent = ""; clearTimeout(timer); timer = setTimeout(save, 800); };
+  $("confirm").onclick = () => send(() => "/replies/" + n + "/confirmed", () => ({ version: open.replies[n].version }), "已送出");
+  $("close").onclick = () => {
+    const closed = open.state !== "closed";
+    send(() => "/closed", () => ({ closed }), closed ? "已結案" : "已重新打開");
+  };
+  $("draft").oninput = () => { dirty = true; $("confirm").disabled = !$("draft").value.trim(); $("status").textContent = ""; clearTimeout(timer); timer = setTimeout(save, 800); };
   $("theirs").onclick = () => { open = theirs; theirs = null; dirty = false; $("status").textContent = ""; showThread(); };
   $("mine").onclick = () => { open = theirs; theirs = null; showThread(); save(); };
   addEventListener("hashchange", route);

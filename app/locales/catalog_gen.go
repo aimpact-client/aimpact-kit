@@ -59,13 +59,16 @@ func For(cx *core.Scope) Messages {
 // its method, for code that calls the messages by name, such as a
 // binding that declares them to another language.
 var Parameters = map[string][]string{
-	"MailReplyTo":     {"address"},
-	"MinutesAgo":      {"n"},
-	"HoursAgo":        {"n"},
-	"DaysAgo":         {"n"},
-	"AiPiDownloading": {"percent"},
-	"AiPiUpdate":      {"version"},
-	"AiConsent":       {"name"},
+	"MailReplyTo":       {"address"},
+	"MailLateSync":      {"ago"},
+	"MinutesAgo":        {"n"},
+	"HoursAgo":          {"n"},
+	"DaysAgo":           {"n"},
+	"GmailSynced":       {"ago"},
+	"GmailDraftsFailed": {"n"},
+	"AiPiDownloading":   {"percent"},
+	"AiPiUpdate":        {"version"},
+	"AiConsent":         {"name"},
 }
 
 // Translation is a language's messages another package supplies:
@@ -73,14 +76,17 @@ var Parameters = map[string][]string{
 // of the others; a key or a field left out leaves the message to the
 // catalog.
 type Translation struct {
-	Texts           map[string]string
-	MailReplyTo     func(address string) string
-	MinutesAgo      func(n int) string
-	HoursAgo        func(n int) string
-	DaysAgo         func(n int) string
-	AiPiDownloading func(percent int) string
-	AiPiUpdate      func(version string) string
-	AiConsent       func(name string) string
+	Texts             map[string]string
+	MailReplyTo       func(address string) string
+	MailLateSync      func(ago string) string
+	MinutesAgo        func(n int) string
+	HoursAgo          func(n int) string
+	DaysAgo           func(n int) string
+	GmailSynced       func(ago string) string
+	GmailDraftsFailed func(n int) string
+	AiPiDownloading   func(percent int) string
+	AiPiUpdate        func(version string) string
+	AiConsent         func(name string) string
 }
 
 var supplyMu sync.Mutex
@@ -114,7 +120,6 @@ const (
 	textSetupAIAction
 	textSetupGmail
 	textSetupGmailDetail
-	textNotReady
 	textDone
 	textFilterAll
 	textMailDisconnected
@@ -131,7 +136,14 @@ const (
 	textMailCopied
 	textMailSave
 	textMailSaveDemo
-	textMailSaveLater
+	textMailSaveNote
+	textMailSaving
+	textMailOwnWords
+	textMailNotSent
+	textMailRefused
+	textMailClose
+	textMailClosed
+	textUndo
 	textMailLoading
 	textMailOffline
 	textMailOfflineShown
@@ -151,6 +163,27 @@ const (
 	textMoodCalm
 	textMoodUrgent
 	textMoodUpset
+	textCompanyTitle
+	textCompanyDemo
+	textCompanyFailed
+	textCompanyRetry
+	textHubAddress
+	textHubID
+	textHubSecret
+	textHubConnect
+	textHubNote
+	textHubAddressWrong
+	textGmailConnect
+	textGmailStop
+	textGmailAbout
+	textGmailWaiting
+	textGmailEnded
+	textGmailDeclined
+	textGmailOther
+	textGmailOwnerOnly
+	textGmailNoClient
+	textGmailThanks
+	textGmailNote
 	textAiTitle
 	textAiStarting
 	textAiStartFailed
@@ -222,7 +255,6 @@ var keyOfText = [numTexts]string{
 	"setupAIAction",
 	"setupGmail",
 	"setupGmailDetail",
-	"notReady",
 	"done",
 	"filterAll",
 	"mailDisconnected",
@@ -239,7 +271,14 @@ var keyOfText = [numTexts]string{
 	"mailCopied",
 	"mailSave",
 	"mailSaveDemo",
-	"mailSaveLater",
+	"mailSaveNote",
+	"mailSaving",
+	"mailOwnWords",
+	"mailNotSent",
+	"mailRefused",
+	"mailClose",
+	"mailClosed",
+	"undo",
 	"mailLoading",
 	"mailOffline",
 	"mailOfflineShown",
@@ -259,6 +298,27 @@ var keyOfText = [numTexts]string{
 	"moodCalm",
 	"moodUrgent",
 	"moodUpset",
+	"companyTitle",
+	"companyDemo",
+	"companyFailed",
+	"companyRetry",
+	"hubAddress",
+	"hubID",
+	"hubSecret",
+	"hubConnect",
+	"hubNote",
+	"hubAddressWrong",
+	"gmailConnect",
+	"gmailStop",
+	"gmailAbout",
+	"gmailWaiting",
+	"gmailEnded",
+	"gmailDeclined",
+	"gmailOther",
+	"gmailOwnerOnly",
+	"gmailNoClient",
+	"gmailThanks",
+	"gmailNote",
 	"aiTitle",
 	"aiStarting",
 	"aiStartFailed",
@@ -302,15 +362,17 @@ var keyOfText = [numTexts]string{
 }
 
 // textsZhHant are the messages without arguments in zh-Hant.
-var textsZhHant = i18n.NewTexts("Aimpact Kit今天客服設定顯示或隱藏側欄調整側欄寬度調整清單寬度編輯顯示方式視窗顯示側欄關閉取消重試示範資料：信件和客戶都是虛構的，不會寫入 Gmail。待回覆草稿待確認超過一天未回完成設定客戶來信連接 AI用來分類來信並擬回信前往設定連接 Gmail讀取客戶來信並存成草稿。這項功能還在開發中。尚未開放已完成全部尚未連接 Gmail連接功能還在開發中。完成後，客戶來信會列在這裡。這裡沒有信件客戶來信選一封信開始處理原信回覆方向回信草稿選一個回覆方向，就會顯示草稿。AI 沒有把握回答這封信，請自行回覆。複製回信已複製回信存到 Gmail 草稿示範模式不會寫入 Gmail。寫入 Gmail 的功能還在開發中。正在載入…連不上公司的資料，會自動重試目前離線，顯示的是先前的內容。還沒儲存，會自動重試。這份草稿剛才在別處改過，你的內容還沒儲存。對方的版本：這封信剛才已經處理，你輸入的內容沒有存進去。捨棄我的內容用對方的版本保留我的草稿已存在 Gmail，請到 Gmail 檢查後送出。等待寫入 Gmail回覆已確認，等老闆的電腦寫入 Gmail 草稿。已回覆已經回覆客戶。客戶再來信時，會重新打開。已結案這封信已結案。客戶再來信時，會重新打開。平和著急不滿AI 模型正在準備 AI 元件…AI 元件無法啟動已連接變更模型選擇模型搜尋模型找不到符合的模型服務商常用其他搜尋服務商找不到符合的服務商API 金鑰貼上金鑰已儲存，留空就沿用請先向服務商申請金鑰。金鑰只存在這台電腦的系統鑰匙圈。安裝 Pi貼上金鑰選擇模型完成Pi 是負責和 AI 服務商連線的免費程式，下載約 60 MB。安裝在應用自己的資料夾，不需要管理員權限。安裝正在檢查…Pi 版本已是最新版安裝沒有完成，原來的版本沒有變動。請檢查網路後重試。下一步上一步正在檢查…正在試跑…同意並試跑AI 已連接金鑰無效。請確認服務商選對了，再重新貼上金鑰。額度已用完。請到服務商加值，或改用其他服務商。等候太久沒有回應，請重試。服務商暫時無法使用，請稍後重試。無法存取系統鑰匙圈，金鑰沒有儲存。沒有成功。請檢查金鑰和網路後重試。",
+var textsZhHant = i18n.NewTexts("Aimpact Kit今天客服設定顯示或隱藏側欄調整側欄寬度調整清單寬度編輯顯示方式視窗顯示側欄關閉取消重試示範資料：信件和客戶都是虛構的，不會寫入 Gmail。待回覆草稿待確認超過一天未回完成設定客戶來信連接 AI用來分類來信並擬回信前往設定連接 Gmail讀取客戶來信，並把確認過的回覆存成草稿已完成全部尚未連接公司到「設定」連接後，客戶來信會列在這裡。這裡沒有信件客戶來信選一封信開始處理原信回覆方向回信草稿選一個回覆方向，就會顯示草稿。AI 沒有把握回答這封信，請自行回覆。複製回信已複製回信存到 Gmail 草稿示範模式不會寫入 Gmail。存進 Gmail 後，由有 Gmail 權限的人檢查並送出。正在送出…自己寫連不上公司的資料，剛才的動作沒有完成，請再試一次。這封信剛才有新的變動，請看過最新內容後再按一次。結案已結案，客戶再來信時會重新打開復原正在載入…連不上公司的資料，會自動重試目前離線，顯示的是先前的內容。還沒儲存，會自動重試。這份草稿剛才在別處改過，你的內容還沒儲存。對方的版本：這封信剛才已經處理，你輸入的內容沒有存進去。捨棄我的內容用對方的版本保留我的草稿已存在 Gmail，請到 Gmail 檢查後送出。等待寫入 Gmail回覆已確認，等老闆的電腦寫入 Gmail 草稿。已回覆已經回覆客戶。客戶再來信時，會重新打開。已結案這封信已結案。客戶再來信時，會重新打開。平和著急不滿公司信箱示範模式不會連接真的信箱。沒有連上，請檢查後再試一次。剛才沒有連上，會自動重試。公司網址Client IDClient Secret連接填入 Cloudflare Access 的 service token。它只存在這台電腦的系統鑰匙圈，拿到它的人可以讀寫公司全部的信件。公司網址要以 https:// 開頭。連接 Gmail停止同步只有老闆的一台電腦需要連接請在瀏覽器選擇客服信箱，並勾選全部權限Google 的授權已失效，請重新連接。沒有取得全部權限。請重新連接，並在 Google 的畫面勾選每一項。公司已經連接另一個信箱，請選原本的那一個。只有老闆可以連接公司信箱。這個版本還沒有向 Google 登記，暫時不能連接。收到了，可以關閉這個分頁，回到 Aimpact Kit。從連接的那一刻起，寄到收件匣的每一封新信都會存進公司的 Cloudflare 帳號，電子報也包括在內。開放給店員之前，只有老闆看得到。App 不會寄信。停止同步後，要完全收回授權請到 Google 帳號設定。AI 模型正在準備 AI 元件…AI 元件無法啟動已連接變更模型選擇模型搜尋模型找不到符合的模型服務商常用其他搜尋服務商找不到符合的服務商API 金鑰貼上金鑰已儲存，留空就沿用請先向服務商申請金鑰。金鑰只存在這台電腦的系統鑰匙圈。安裝 Pi貼上金鑰選擇模型完成Pi 是負責和 AI 服務商連線的免費程式，下載約 60 MB。安裝在應用自己的資料夾，不需要管理員權限。安裝正在檢查…Pi 版本已是最新版安裝沒有完成，原來的版本沒有變動。請檢查網路後重試。下一步上一步正在檢查…正在試跑…同意並試跑AI 已連接金鑰無效。請確認服務商選對了，再重新貼上金鑰。額度已用完。請到服務商加值，或改用其他服務商。等候太久沒有回應，請重試。服務商暫時無法使用，請稍後重試。無法存取系統鑰匙圈，金鑰沒有儲存。沒有成功。請檢查金鑰和網路後重試。",
 	[]uint16{
 		11, 6, 6, 6, 21, 18, 18, 6, 12, 6, 12, 6, 6, 6, 69, 9,
-		15, 18, 12, 12, 9, 30, 12, 12, 66, 12, 9, 6, 18, 72, 18, 12,
-		24, 6, 12, 12, 45, 51, 12, 15, 19, 33, 40, 15, 42, 45, 33, 81,
-		66, 18, 18, 12, 55, 18, 58, 9, 60, 9, 60, 6, 6, 6, 9, 25,
-		21, 9, 6, 6, 12, 12, 24, 9, 6, 6, 15, 27, 10, 12, 27, 81,
-		9, 12, 12, 6, 133, 6, 15, 9, 15, 78, 9, 9, 15, 15, 15, 12,
-		69, 69, 39, 48, 51, 51,
+		15, 18, 12, 12, 9, 30, 12, 12, 57, 9, 6, 18, 57, 18, 12, 24,
+		6, 12, 12, 45, 51, 12, 15, 19, 33, 62, 15, 9, 75, 72, 6, 45,
+		6, 15, 42, 45, 33, 81, 66, 18, 18, 12, 55, 18, 58, 9, 60, 9,
+		60, 6, 6, 6, 12, 39, 42, 39, 12, 9, 13, 6, 141, 37, 12, 12,
+		39, 57, 46, 86, 63, 39, 62, 60, 264, 9, 25, 21, 9, 6, 6, 12,
+		12, 24, 9, 6, 6, 15, 27, 10, 12, 27, 81, 9, 12, 12, 6, 133,
+		6, 15, 9, 15, 78, 9, 9, 15, 15, 15, 12, 69, 69, 39, 48, 51,
+		51,
 	})
 
 // texts returns the messages without arguments in lang, nil for a
@@ -382,9 +444,12 @@ func textFor(cx *core.Scope, i int) string {
 func init() {
 	Catalog.Define(keyOfText[:],
 		i18n.MessageSpec{Key: "mailReplyTo", Params: []i18n.Param{{Name: "address", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "mailLateSync", Params: []i18n.Param{{Name: "ago", Kind: i18n.ParamString}}},
 		i18n.MessageSpec{Key: "minutesAgo", Params: []i18n.Param{{Name: "n", Kind: i18n.ParamInt}}},
 		i18n.MessageSpec{Key: "hoursAgo", Params: []i18n.Param{{Name: "n", Kind: i18n.ParamInt}}},
 		i18n.MessageSpec{Key: "daysAgo", Params: []i18n.Param{{Name: "n", Kind: i18n.ParamInt}}},
+		i18n.MessageSpec{Key: "gmailSynced", Params: []i18n.Param{{Name: "ago", Kind: i18n.ParamString}}},
+		i18n.MessageSpec{Key: "gmailDraftsFailed", Params: []i18n.Param{{Name: "n", Kind: i18n.ParamInt}}},
 		i18n.MessageSpec{Key: "aiPiDownloading", Params: []i18n.Param{{Name: "percent", Kind: i18n.ParamInt}}},
 		i18n.MessageSpec{Key: "aiPiUpdate", Params: []i18n.Param{{Name: "version", Kind: i18n.ParamString}}},
 		i18n.MessageSpec{Key: "aiConsent", Params: []i18n.Param{{Name: "name", Kind: i18n.ParamString}}},
@@ -424,6 +489,9 @@ func Supply(lang string, t Translation) {
 	if t.MailReplyTo != nil {
 		s.MailReplyTo = t.MailReplyTo
 	}
+	if t.MailLateSync != nil {
+		s.MailLateSync = t.MailLateSync
+	}
 	if t.MinutesAgo != nil {
 		s.MinutesAgo = t.MinutesAgo
 	}
@@ -432,6 +500,12 @@ func Supply(lang string, t Translation) {
 	}
 	if t.DaysAgo != nil {
 		s.DaysAgo = t.DaysAgo
+	}
+	if t.GmailSynced != nil {
+		s.GmailSynced = t.GmailSynced
+	}
+	if t.GmailDraftsFailed != nil {
+		s.GmailDraftsFailed = t.GmailDraftsFailed
 	}
 	if t.AiPiDownloading != nil {
 		s.AiPiDownloading = t.AiPiDownloading
@@ -624,19 +698,12 @@ func SetupGmail(cx *core.Scope) string { return textFor(cx, textSetupGmail) }
 // SetupGmail is the package's SetupGmail in the language of msgs.
 func (msgs Messages) SetupGmail() string { return msgs.text(textSetupGmail) }
 
-// SetupGmailDetail says "讀取客戶來信並存成草稿。這項功能還在開發中。"
+// SetupGmailDetail says "讀取客戶來信，並把確認過的回覆存成草稿"
 // in the language the app shows under cx.
 func SetupGmailDetail(cx *core.Scope) string { return textFor(cx, textSetupGmailDetail) }
 
 // SetupGmailDetail is the package's SetupGmailDetail in the language of msgs.
 func (msgs Messages) SetupGmailDetail() string { return msgs.text(textSetupGmailDetail) }
-
-// NotReady says "尚未開放"
-// in the language the app shows under cx.
-func NotReady(cx *core.Scope) string { return textFor(cx, textNotReady) }
-
-// NotReady is the package's NotReady in the language of msgs.
-func (msgs Messages) NotReady() string { return msgs.text(textNotReady) }
 
 // Done says "已完成"
 // in the language the app shows under cx.
@@ -652,14 +719,14 @@ func FilterAll(cx *core.Scope) string { return textFor(cx, textFilterAll) }
 // FilterAll is the package's FilterAll in the language of msgs.
 func (msgs Messages) FilterAll() string { return msgs.text(textFilterAll) }
 
-// MailDisconnected says "尚未連接 Gmail"
+// MailDisconnected says "尚未連接公司"
 // in the language the app shows under cx.
 func MailDisconnected(cx *core.Scope) string { return textFor(cx, textMailDisconnected) }
 
 // MailDisconnected is the package's MailDisconnected in the language of msgs.
 func (msgs Messages) MailDisconnected() string { return msgs.text(textMailDisconnected) }
 
-// MailDisconnectedDetail says "連接功能還在開發中。完成後，客戶來信會列在這裡。"
+// MailDisconnectedDetail says "到「設定」連接後，客戶來信會列在這裡。"
 // in the language the app shows under cx.
 func MailDisconnectedDetail(cx *core.Scope) string { return textFor(cx, textMailDisconnectedDetail) }
 
@@ -791,12 +858,102 @@ func MailSaveDemo(cx *core.Scope) string { return textFor(cx, textMailSaveDemo) 
 // MailSaveDemo is the package's MailSaveDemo in the language of msgs.
 func (msgs Messages) MailSaveDemo() string { return msgs.text(textMailSaveDemo) }
 
-// MailSaveLater says "寫入 Gmail 的功能還在開發中。"
+// MailSaveNote says "存進 Gmail 後，由有 Gmail 權限的人檢查並送出。"
 // in the language the app shows under cx.
-func MailSaveLater(cx *core.Scope) string { return textFor(cx, textMailSaveLater) }
+func MailSaveNote(cx *core.Scope) string { return textFor(cx, textMailSaveNote) }
 
-// MailSaveLater is the package's MailSaveLater in the language of msgs.
-func (msgs Messages) MailSaveLater() string { return msgs.text(textMailSaveLater) }
+// MailSaveNote is the package's MailSaveNote in the language of msgs.
+func (msgs Messages) MailSaveNote() string { return msgs.text(textMailSaveNote) }
+
+// MailSaving says "正在送出…"
+// in the language the app shows under cx.
+func MailSaving(cx *core.Scope) string { return textFor(cx, textMailSaving) }
+
+// MailSaving is the package's MailSaving in the language of msgs.
+func (msgs Messages) MailSaving() string { return msgs.text(textMailSaving) }
+
+// MailOwnWords says "自己寫"
+// in the language the app shows under cx.
+func MailOwnWords(cx *core.Scope) string { return textFor(cx, textMailOwnWords) }
+
+// MailOwnWords is the package's MailOwnWords in the language of msgs.
+func (msgs Messages) MailOwnWords() string { return msgs.text(textMailOwnWords) }
+
+// MailNotSent says "連不上公司的資料，剛才的動作沒有完成，請再試一次。"
+// in the language the app shows under cx.
+func MailNotSent(cx *core.Scope) string { return textFor(cx, textMailNotSent) }
+
+// MailNotSent is the package's MailNotSent in the language of msgs.
+func (msgs Messages) MailNotSent() string { return msgs.text(textMailNotSent) }
+
+// MailRefused says "這封信剛才有新的變動，請看過最新內容後再按一次。"
+// in the language the app shows under cx.
+func MailRefused(cx *core.Scope) string { return textFor(cx, textMailRefused) }
+
+// MailRefused is the package's MailRefused in the language of msgs.
+func (msgs Messages) MailRefused() string { return msgs.text(textMailRefused) }
+
+// MailClose says "結案"
+// in the language the app shows under cx.
+func MailClose(cx *core.Scope) string { return textFor(cx, textMailClose) }
+
+// MailClose is the package's MailClose in the language of msgs.
+func (msgs Messages) MailClose() string { return msgs.text(textMailClose) }
+
+// MailClosed says "已結案，客戶再來信時會重新打開"
+// in the language the app shows under cx.
+func MailClosed(cx *core.Scope) string { return textFor(cx, textMailClosed) }
+
+// MailClosed is the package's MailClosed in the language of msgs.
+func (msgs Messages) MailClosed() string { return msgs.text(textMailClosed) }
+
+// Undo says "復原"
+// in the language the app shows under cx.
+func Undo(cx *core.Scope) string { return textFor(cx, textUndo) }
+
+// Undo is the package's Undo in the language of msgs.
+func (msgs Messages) Undo() string { return msgs.text(textUndo) }
+
+// MailLateSync says "上次讀取 Gmail 是 {ago}，新信可能還沒進來。請確認老闆的電腦有開機並連上網路。"
+// in the language the app shows under cx.
+func MailLateSync(cx *core.Scope, ago string) string { return For(cx).MailLateSync(ago) }
+
+// MailLateSync is the package's MailLateSync in the language of msgs.
+func (msgs Messages) MailLateSync(ago string) string {
+	if i18n.IsPseudo(msgs.lang) {
+		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.MailLateSync(ago))
+	}
+	s := supplied.Load()
+	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "mailLateSync", ago); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].MailLateSync; f != nil {
+					return f(ago)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "mailLateSync", ago); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].MailLateSync; f != nil {
+					return f(ago)
+				}
+			}
+		}
+		switch lang {
+		case "", "zh-Hant":
+			return "上次讀取 Gmail 是 " + msgs.arg(ago) + "，新信可能還沒進來。請確認老闆的電腦有開機並連上網路。"
+		}
+	}
+}
 
 // MailLoading says "正在載入…"
 // in the language the app shows under cx.
@@ -1053,6 +1210,235 @@ func (msgs Messages) DaysAgo(n int) string {
 		}
 	}
 }
+
+// CompanyTitle says "公司信箱"
+// in the language the app shows under cx.
+func CompanyTitle(cx *core.Scope) string { return textFor(cx, textCompanyTitle) }
+
+// CompanyTitle is the package's CompanyTitle in the language of msgs.
+func (msgs Messages) CompanyTitle() string { return msgs.text(textCompanyTitle) }
+
+// CompanyDemo says "示範模式不會連接真的信箱。"
+// in the language the app shows under cx.
+func CompanyDemo(cx *core.Scope) string { return textFor(cx, textCompanyDemo) }
+
+// CompanyDemo is the package's CompanyDemo in the language of msgs.
+func (msgs Messages) CompanyDemo() string { return msgs.text(textCompanyDemo) }
+
+// CompanyFailed says "沒有連上，請檢查後再試一次。"
+// in the language the app shows under cx.
+func CompanyFailed(cx *core.Scope) string { return textFor(cx, textCompanyFailed) }
+
+// CompanyFailed is the package's CompanyFailed in the language of msgs.
+func (msgs Messages) CompanyFailed() string { return msgs.text(textCompanyFailed) }
+
+// CompanyRetry says "剛才沒有連上，會自動重試。"
+// in the language the app shows under cx.
+func CompanyRetry(cx *core.Scope) string { return textFor(cx, textCompanyRetry) }
+
+// CompanyRetry is the package's CompanyRetry in the language of msgs.
+func (msgs Messages) CompanyRetry() string { return msgs.text(textCompanyRetry) }
+
+// HubAddress says "公司網址"
+// in the language the app shows under cx.
+func HubAddress(cx *core.Scope) string { return textFor(cx, textHubAddress) }
+
+// HubAddress is the package's HubAddress in the language of msgs.
+func (msgs Messages) HubAddress() string { return msgs.text(textHubAddress) }
+
+// HubID says "Client ID"
+// in the language the app shows under cx.
+func HubID(cx *core.Scope) string { return textFor(cx, textHubID) }
+
+// HubID is the package's HubID in the language of msgs.
+func (msgs Messages) HubID() string { return msgs.text(textHubID) }
+
+// HubSecret says "Client Secret"
+// in the language the app shows under cx.
+func HubSecret(cx *core.Scope) string { return textFor(cx, textHubSecret) }
+
+// HubSecret is the package's HubSecret in the language of msgs.
+func (msgs Messages) HubSecret() string { return msgs.text(textHubSecret) }
+
+// HubConnect says "連接"
+// in the language the app shows under cx.
+func HubConnect(cx *core.Scope) string { return textFor(cx, textHubConnect) }
+
+// HubConnect is the package's HubConnect in the language of msgs.
+func (msgs Messages) HubConnect() string { return msgs.text(textHubConnect) }
+
+// HubNote says "填入 Cloudflare Access 的 service token。它只存在這台電腦的系統鑰匙圈，拿到它的人可以讀寫公司全部的信件。"
+// in the language the app shows under cx.
+func HubNote(cx *core.Scope) string { return textFor(cx, textHubNote) }
+
+// HubNote is the package's HubNote in the language of msgs.
+func (msgs Messages) HubNote() string { return msgs.text(textHubNote) }
+
+// HubAddressWrong says "公司網址要以 https:// 開頭。"
+// in the language the app shows under cx.
+func HubAddressWrong(cx *core.Scope) string { return textFor(cx, textHubAddressWrong) }
+
+// HubAddressWrong is the package's HubAddressWrong in the language of msgs.
+func (msgs Messages) HubAddressWrong() string { return msgs.text(textHubAddressWrong) }
+
+// GmailConnect says "連接 Gmail"
+// in the language the app shows under cx.
+func GmailConnect(cx *core.Scope) string { return textFor(cx, textGmailConnect) }
+
+// GmailConnect is the package's GmailConnect in the language of msgs.
+func (msgs Messages) GmailConnect() string { return msgs.text(textGmailConnect) }
+
+// GmailStop says "停止同步"
+// in the language the app shows under cx.
+func GmailStop(cx *core.Scope) string { return textFor(cx, textGmailStop) }
+
+// GmailStop is the package's GmailStop in the language of msgs.
+func (msgs Messages) GmailStop() string { return msgs.text(textGmailStop) }
+
+// GmailAbout says "只有老闆的一台電腦需要連接"
+// in the language the app shows under cx.
+func GmailAbout(cx *core.Scope) string { return textFor(cx, textGmailAbout) }
+
+// GmailAbout is the package's GmailAbout in the language of msgs.
+func (msgs Messages) GmailAbout() string { return msgs.text(textGmailAbout) }
+
+// GmailWaiting says "請在瀏覽器選擇客服信箱，並勾選全部權限"
+// in the language the app shows under cx.
+func GmailWaiting(cx *core.Scope) string { return textFor(cx, textGmailWaiting) }
+
+// GmailWaiting is the package's GmailWaiting in the language of msgs.
+func (msgs Messages) GmailWaiting() string { return msgs.text(textGmailWaiting) }
+
+// GmailSynced says "上次同步：{ago}"
+// in the language the app shows under cx.
+func GmailSynced(cx *core.Scope, ago string) string { return For(cx).GmailSynced(ago) }
+
+// GmailSynced is the package's GmailSynced in the language of msgs.
+func (msgs Messages) GmailSynced(ago string) string {
+	if i18n.IsPseudo(msgs.lang) {
+		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.GmailSynced(ago))
+	}
+	s := supplied.Load()
+	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "gmailSynced", ago); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].GmailSynced; f != nil {
+					return f(ago)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "gmailSynced", ago); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].GmailSynced; f != nil {
+					return f(ago)
+				}
+			}
+		}
+		switch lang {
+		case "", "zh-Hant":
+			return "上次同步：" + msgs.arg(ago)
+		}
+	}
+}
+
+// GmailEnded says "Google 的授權已失效，請重新連接。"
+// in the language the app shows under cx.
+func GmailEnded(cx *core.Scope) string { return textFor(cx, textGmailEnded) }
+
+// GmailEnded is the package's GmailEnded in the language of msgs.
+func (msgs Messages) GmailEnded() string { return msgs.text(textGmailEnded) }
+
+// GmailDeclined says "沒有取得全部權限。請重新連接，並在 Google 的畫面勾選每一項。"
+// in the language the app shows under cx.
+func GmailDeclined(cx *core.Scope) string { return textFor(cx, textGmailDeclined) }
+
+// GmailDeclined is the package's GmailDeclined in the language of msgs.
+func (msgs Messages) GmailDeclined() string { return msgs.text(textGmailDeclined) }
+
+// GmailOther says "公司已經連接另一個信箱，請選原本的那一個。"
+// in the language the app shows under cx.
+func GmailOther(cx *core.Scope) string { return textFor(cx, textGmailOther) }
+
+// GmailOther is the package's GmailOther in the language of msgs.
+func (msgs Messages) GmailOther() string { return msgs.text(textGmailOther) }
+
+// GmailOwnerOnly says "只有老闆可以連接公司信箱。"
+// in the language the app shows under cx.
+func GmailOwnerOnly(cx *core.Scope) string { return textFor(cx, textGmailOwnerOnly) }
+
+// GmailOwnerOnly is the package's GmailOwnerOnly in the language of msgs.
+func (msgs Messages) GmailOwnerOnly() string { return msgs.text(textGmailOwnerOnly) }
+
+// GmailNoClient says "這個版本還沒有向 Google 登記，暫時不能連接。"
+// in the language the app shows under cx.
+func GmailNoClient(cx *core.Scope) string { return textFor(cx, textGmailNoClient) }
+
+// GmailNoClient is the package's GmailNoClient in the language of msgs.
+func (msgs Messages) GmailNoClient() string { return msgs.text(textGmailNoClient) }
+
+// GmailDraftsFailed says "有 {n, number} 封確認過的回覆還沒存進 Gmail，會自動重試。"
+// in the language the app shows under cx.
+func GmailDraftsFailed(cx *core.Scope, n int) string { return For(cx).GmailDraftsFailed(n) }
+
+// GmailDraftsFailed is the package's GmailDraftsFailed in the language of msgs.
+func (msgs Messages) GmailDraftsFailed(n int) string {
+	if i18n.IsPseudo(msgs.lang) {
+		return i18n.Pseudo(msgs.lang, Messages{lang: Source, mark: true}.GmailDraftsFailed(n))
+	}
+	s := supplied.Load()
+	for lang := msgs.lang; ; lang = i18n.Parent(lang) {
+		if lang != "" {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(lang, msgs.hc, "gmailDraftsFailed", n); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[lang].GmailDraftsFailed; f != nil {
+					return f(n)
+				}
+			}
+		} else {
+			if msgs.overlay != nil {
+				if t, ok := msgs.overlay.Format(Source, msgs.hc, "gmailDraftsFailed", n); ok {
+					return t
+				}
+			}
+			if s != nil {
+				if f := (*s)[Source].GmailDraftsFailed; f != nil {
+					return f(n)
+				}
+			}
+		}
+		switch lang {
+		case "", "zh-Hant":
+			return "有 " + msgs.arg(i18n.FormatNumber("zh-Hant", float64(n))) + " 封確認過的回覆還沒存進 Gmail，會自動重試。"
+		}
+	}
+}
+
+// GmailThanks says "收到了，可以關閉這個分頁，回到 Aimpact Kit。"
+// in the language the app shows under cx.
+func GmailThanks(cx *core.Scope) string { return textFor(cx, textGmailThanks) }
+
+// GmailThanks is the package's GmailThanks in the language of msgs.
+func (msgs Messages) GmailThanks() string { return msgs.text(textGmailThanks) }
+
+// GmailNote says "從連接的那一刻起，寄到收件匣的每一封新信都會存進公司的 Cloudflare 帳號，電子報也包括在內。開放給店員之前，只有老闆看得到。App 不會寄信。停止同步後，要完全收回授權請到 Google 帳號設定。"
+// in the language the app shows under cx.
+func GmailNote(cx *core.Scope) string { return textFor(cx, textGmailNote) }
+
+// GmailNote is the package's GmailNote in the language of msgs.
+func (msgs Messages) GmailNote() string { return msgs.text(textGmailNote) }
 
 // AiTitle says "AI 模型"
 // in the language the app shows under cx.

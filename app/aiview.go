@@ -13,7 +13,7 @@ import (
 
 func (a *aiState) view(cx *core.Scope) core.Node {
 	colors := ui.ColorsOf(cx)
-	return page(
+	return core.View{Style: core.Style{Gap: 20}, Children: []core.Node{
 		core.Text{Content: locales.AiTitle(cx), Role: core.RoleHeader, Style: ui.TypeHeading},
 		core.Dynamic(func(cx *core.Scope) core.Node {
 			switch {
@@ -26,7 +26,8 @@ func (a *aiState) view(cx *core.Scope) core.Node {
 				return a.current(cx)
 			}
 			return a.setup(cx)
-		}))
+		}),
+	}}
 }
 
 // current is the service in use, and Pi's version.

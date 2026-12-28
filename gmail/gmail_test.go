@@ -1,6 +1,7 @@
 package gmail
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 )
 
 func field(name, value string) map[string]string {
@@ -67,13 +69,22 @@ func TestSignInThatFails(t *testing.T) {
 	}))
 	defer google.Close()
 	client := Client{ID: "id", Auth: google.URL, Token: google.URL}
-	finish := func(answer func(state string) url.Values) (Grant, error) {
-		s := client.SignIn("http://127.0.0.1:1/")
-		page, err := url.Parse(s.URL)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return s.Finish(t.Context(), "http://127.0.0.1:1/?"+answer(page.Query().Get("state")).Encode())
+	finish := func(answers ...func(state string) url.Values) (Grant, error) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		return client.SignIn(ctx, func(at string) {
+			page, err := url.Parse(at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, answer := range answers {
+				response, err := http.Get(page.Query().Get("redirect_uri") + "/?" + answer(page.Query().Get("state")).Encode())
+				if err != nil {
+					t.Fatal(err)
+				}
+				response.Body.Close()
+			}
+		}, "Thanks")
 	}
 	good := func(state string) url.Values { return url.Values{"code": {"c"}, "state": {state}} }
 
@@ -84,10 +95,11 @@ func TestSignInThatFails(t *testing.T) {
 		t.Errorf("after a refusal: %v", err)
 	}
 	scope += " " + scopes[1]
-	if _, err := finish(func(string) url.Values { return good("forged") }); err == nil {
-		t.Error("takes an answer to another sign-in")
+	forged := func(string) url.Values { return good("forged") }
+	if _, err := finish(forged); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("a forged answer ends the sign-in with %v", err)
 	}
-	if g, err := finish(good); err != nil || g.Refresh != "r" || g.Client != client {
+	if g, err := finish(forged, good); err != nil || g.Refresh != "r" || g.Client != client {
 		t.Errorf("a good sign-in gives %+v, %v", g, err)
 	}
 	if _, err := ParseClient([]byte(`{"web":{"client_id":"x"}}`)); err == nil {

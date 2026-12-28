@@ -77,12 +77,15 @@ func (p part) header(name string) string {
 
 func (r rawMessage) read() Message {
 	name, address := person(r.Payload.header("From"))
-	_, replyTo := person(r.Payload.header("Reply-To"))
+	customer, replyTo := person(r.Payload.header("Reply-To"))
 	ms, _ := strconv.ParseInt(r.InternalDate, 10, 64)
 	m := Message{ID: r.ID, Name: name, Address: address, ReplyTo: replyTo, Subject: oneLine(decodeHeader(r.Payload.header("Subject"))),
 		Text: r.Payload.text(), Sent: time.UnixMilli(ms), labels: r.LabelIDs, redirected: replyTo != "" && !strings.EqualFold(replyTo, address)}
 	if m.ReplyTo == "" {
 		m.ReplyTo = address
+	}
+	if m.has("SENT") && !m.FromOwner() {
+		m.Name, m.Address = customer, replyTo // who filled in the form
 	}
 	if ids := messageIDs.FindAllString(r.Payload.header("Message-ID"), 1); ids != nil {
 		m.messageID = ids[0]

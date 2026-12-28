@@ -23,13 +23,12 @@ setupAI: 連接 AI
 setupAIDetail: 用來分類來信並擬回信
 setupAIAction: 前往設定
 setupGmail: 連接 Gmail
-setupGmailDetail: 讀取客戶來信並存成草稿。這項功能還在開發中。
-notReady: 尚未開放
+setupGmailDetail: 讀取客戶來信，並把確認過的回覆存成草稿
 done: 已完成
 
 filterAll: 全部
-mailDisconnected: 尚未連接 Gmail
-mailDisconnectedDetail: 連接功能還在開發中。完成後，客戶來信會列在這裡。
+mailDisconnected: 尚未連接公司
+mailDisconnectedDetail: 到「設定」連接後，客戶來信會列在這裡。
 mailEmpty: 這裡沒有信件
 mailList: 客戶來信
 mailPick: 選一封信開始處理
@@ -43,7 +42,15 @@ mailCopy: 複製回信
 mailCopied: 已複製回信
 mailSave: 存到 Gmail 草稿
 mailSaveDemo: 示範模式不會寫入 Gmail。
-mailSaveLater: 寫入 Gmail 的功能還在開發中。
+mailSaveNote: 存進 Gmail 後，由有 Gmail 權限的人檢查並送出。
+mailSaving: 正在送出…
+mailOwnWords: 自己寫
+mailNotSent: 連不上公司的資料，剛才的動作沒有完成，請再試一次。
+mailRefused: 這封信剛才有新的變動，請看過最新內容後再按一次。
+mailClose: 結案
+mailClosed: 已結案，客戶再來信時會重新打開
+undo: 復原
+mailLateSync: "上次讀取 Gmail 是 {ago}，新信可能還沒進來。請確認老闆的電腦有開機並連上網路。"
 mailLoading: 正在載入…
 mailOffline: 連不上公司的資料，會自動重試
 mailOfflineShown: 目前離線，顯示的是先前的內容。
@@ -66,6 +73,30 @@ moodUpset: 不滿
 minutesAgo: "{n, number} 分鐘前"
 hoursAgo: "{n, number} 小時前"
 daysAgo: "{n, number} 天前"
+
+companyTitle: 公司信箱
+companyDemo: 示範模式不會連接真的信箱。
+companyFailed: 沒有連上，請檢查後再試一次。
+companyRetry: 剛才沒有連上，會自動重試。
+hubAddress: 公司網址
+hubID: Client ID
+hubSecret: Client Secret
+hubConnect: 連接
+hubNote: 填入 Cloudflare Access 的 service token。它只存在這台電腦的系統鑰匙圈，拿到它的人可以讀寫公司全部的信件。
+hubAddressWrong: 公司網址要以 https:// 開頭。
+gmailConnect: 連接 Gmail
+gmailStop: 停止同步
+gmailAbout: 只有老闆的一台電腦需要連接
+gmailWaiting: 請在瀏覽器選擇客服信箱，並勾選全部權限
+gmailSynced: "上次同步：{ago}"
+gmailEnded: Google 的授權已失效，請重新連接。
+gmailDeclined: 沒有取得全部權限。請重新連接，並在 Google 的畫面勾選每一項。
+gmailOther: 公司已經連接另一個信箱，請選原本的那一個。
+gmailOwnerOnly: 只有老闆可以連接公司信箱。
+gmailNoClient: 這個版本還沒有向 Google 登記，暫時不能連接。
+gmailDraftsFailed: "有 {n, number} 封確認過的回覆還沒存進 Gmail，會自動重試。"
+gmailThanks: 收到了，可以關閉這個分頁，回到 Aimpact Kit。
+gmailNote: 從連接的那一刻起，寄到收件匣的每一封新信都會存進公司的 Cloudflare 帳號，電子報也包括在內。開放給店員之前，只有老闆看得到。App 不會寄信。停止同步後，要完全收回授權請到 Google 帳號設定。
 
 aiTitle: AI 模型
 aiStarting: 正在準備 AI 元件…
