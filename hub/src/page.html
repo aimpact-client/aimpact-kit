@@ -123,7 +123,8 @@
     $("directions").replaceChildren(...open.replies.map((reply, i) => {
       const button = make("button", "", reply.direction);
       button.setAttribute("aria-pressed", String(i === n));
-      button.onclick = async () => { await save(); if (!theirs) { n = i; showThread(); } };
+      // What is not saved yet belongs to the reply it was typed for.
+      button.onclick = async () => { await save(); if (!theirs && !dirty) { n = i; showThread(); } };
       return button;
     }));
     $("editor").hidden = !answers || n === null;

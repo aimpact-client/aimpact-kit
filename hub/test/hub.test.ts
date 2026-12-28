@@ -150,6 +150,10 @@ test("removing somebody moves their people up and opens nothing to them", async 
   expect((await call(ann, "DELETE", "/members/bob")).status).toBe(404);
   expect((await call(ann, "DELETE", "/members/ann")).status).toBe(404);
 
+  const { id } = (await call(ann, "POST", "/members", { email: "new@shop.test", name: "New", under: "amy" })).json;
+  expect((await call(amy, "DELETE", `/members/${id}`)).status).toBe(404); // Amy does not manage
+  expect((await call(ann, "DELETE", `/members/${id}`)).status).toBe(204);
+
   expect((await call(boss, "DELETE", "/members/ann")).status).toBe(204);
   expect((await call(ann, "GET", "/threads")).status).toBe(403);
   expect(await threads(amy)).toEqual(["ta"]);
