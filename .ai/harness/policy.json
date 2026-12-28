@@ -12,5 +12,9 @@
   "documentation": {
     "language": "follow-user"
   },
-  "internal_pr_authors": []
+  "internal_pr_authors": [],
+  "project_profile": {
+    "users": "none",
+    "confirmed_on": "2026-12-28"
+  }
 }
