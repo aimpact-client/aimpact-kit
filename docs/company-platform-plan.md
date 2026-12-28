@@ -225,7 +225,7 @@ Gmail 登入要等 8 天才有結果，應該最早開始。其餘可以和第 1
    - `gmail_drafts` 存已確認、等著寫入 Gmail 的回覆。客戶的每封來信最多一筆，重試時找得到同一筆。
    - 處理狀態有五種：處理中、等待寫入 Gmail、已存草稿、已回覆、已結案。除了結案時間，其餘由往來信件和 `gmail_drafts` 推算，所以客戶追問時會自動回到處理中。
    - 等待時間從店裡上次回覆後的第一封來信算起，客戶再追問不會重新計時。
-2. 讓 Admin 電腦無人操作時也能登入 Worker。做法見 [ADR-0007](adr/ADR-0007-admin-computer-signs-in-with-a-service-token.md)，Worker 端程式已完成，token 登入已在真的帳號上測過，結果見第 11 節。桌面 App 送出 token 的部分和第 3 步一起做。
+2. 讓 Admin 電腦無人操作時也能登入 Worker。做法見 [ADR-0007](adr/ADR-0007-admin-computer-signs-in-with-a-service-token.md)，Worker 端程式已完成，人和 token 的登入都已在真的帳號上測過，結果見第 11 節。桌面 App 送出 token 的部分和第 3 步一起做。
 3. 同步 Gmail。寫入草稿後、記錄完成前如果當機，Gmail 裡可能已經有這份草稿。重試前怎麼找到它，要在這一步驗證。另外要決定：
    - 草稿存進 Gmail 後還沒寄出，客戶又追問，第二份確認的回覆要取代舊草稿還是另存一份。不處理的話，同一串信會有兩份草稿。
    - 誰來結案。結案後才開始計算 30 天的刪除期限，目前還沒有結案的操作。
@@ -304,7 +304,7 @@ R2 等到需要附件或報表時再開通。
 | 另一組未允許的 token | 被 Access 擋下 |
 | 不登入，只帶偽造的 JWT 標頭 | 被 Access 擋下 |
 | 停用 token 後再連 | 3 秒內被擋下 |
-| 人用信箱登入 | 還沒測 |
+| 人在瀏覽器用信箱和驗證碼登入 | 通過，Worker 讀得到信箱 |
 | 開著 Cloudflare One Client 連線 | 還沒測 |
 
 這個帳號沒有開啟 Access 的 strict service token authentication。2026-10-05 之後新建的 Zero Trust 一律開啟，會回 401 或 403，不會轉到登入頁，新店家開通時要再確認一次。
