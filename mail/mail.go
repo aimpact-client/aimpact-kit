@@ -54,7 +54,8 @@ const (
 // ErrNotFound is for a thread that is gone, or that is not for this person.
 var ErrNotFound = errors.New("mail: no such thread")
 
-// Conflict means that somebody saved a newer draft. Nothing was changed.
+// Conflict means that somebody saved a newer draft, or that one waits in Gmail
+// by now. Nothing was changed.
 type Conflict struct{ Thread Thread } // as it is now
 
 func (*Conflict) Error() string { return "mail: the draft was changed elsewhere" }
@@ -97,8 +98,9 @@ func (h *Hub) Thread(ctx context.Context, id string) (Thread, error) {
 	return t, decode(response, &t)
 }
 
-// Save replaces the draft of a reply, if version is still its latest, and
-// returns the thread after it. Otherwise the error is a *Conflict.
+// Save replaces the draft of a reply, if version is still its latest and no
+// draft waits in Gmail, and returns the thread after it. Otherwise the error
+// is a *Conflict.
 func (h *Hub) Save(ctx context.Context, id string, reply int, text string, version int) (Thread, error) {
 	var t Thread
 	body, err := json.Marshal(map[string]any{"text": text, "version": version})
@@ -132,7 +134,11 @@ func (h *Hub) do(ctx context.Context, method, path string, body []byte, tag stri
 	if tag != "" {
 		request.Header.Set("If-None-Match", tag)
 	}
-	response, err := h.HTTP.Do(request)
+	// Access answers an expired sign-in by sending the client to a page for
+	// people. That is no answer from the hub.
+	client := *h.HTTP
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	response, err := client.Do(request)
 	if err != nil {
 		cancel()
 		return nil, err

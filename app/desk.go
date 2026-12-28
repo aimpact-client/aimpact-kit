@@ -68,7 +68,8 @@ type mailbox interface {
 	// List returns the mail without its text, and whether it changed since the last call.
 	List(ctx context.Context) (threads []mail.Thread, changed bool, err error)
 	Thread(ctx context.Context, id string) (mail.Thread, error)
-	// Save fails with a *mail.Conflict when version is not the draft's latest.
+	// Save fails with a *mail.Conflict when version is not the draft's latest,
+	// or when a draft waits in Gmail.
 	Save(ctx context.Context, id string, reply int, text string, version int) (mail.Thread, error)
 }
 
@@ -88,10 +89,11 @@ type desk struct {
 	offline  *core.Signal[bool]
 	filter   *core.Signal[filter]
 	selected *ui.Selection
-	// full holds the threads that were opened, with their text.
+	// full holds the open thread and those with unsaved drafts, with their text.
 	full *core.Signal[map[string]mail.Thread]
-	// stale holds the threads to read again, until that works.
-	stale map[string]bool
+	// reading holds the threads being read, one read each at a time, and stale
+	// those to read again: something changed since, or it failed.
+	reading, stale map[string]bool
 	// direction is by thread, so going back to one finds it as it was left.
 	direction *core.Signal[map[string]int]
 	edits     *core.Signal[map[draftKey]edit]
@@ -120,6 +122,7 @@ func newDesk(app *core.Scope, box mailbox, demo bool) *desk {
 		filter:    core.NewSignal(app, filterAll),
 		selected:  ui.NewSelection(app, false),
 		full:      core.NewSignalFunc(app, map[string]mail.Thread{}, nil),
+		reading:   map[string]bool{},
 		stale:     map[string]bool{},
 		direction: core.NewSignalFunc(app, map[string]int{}, nil),
 		edits:     core.NewSignalFunc(app, map[draftKey]edit{}, nil),
@@ -144,12 +147,17 @@ func (d *desk) follow(ctx context.Context) {
 			if changed {
 				d.threads.Set(threads)
 				d.loaded.Set(true)
-				// A thread that is gone from the list may no longer be read here.
+				// A thread that is gone from the list may no longer be read
+				// here. The others are read when they are opened again.
 				full := map[string]mail.Thread{}
+				clear(d.stale)
 				for _, t := range threads {
-					if known, ok := d.full.GetUntracked()[t.ID]; ok {
-						full[t.ID] = known
+					known, ok := d.full.GetUntracked()[t.ID]
+					if d.selected.Has(t.ID) || d.unsaved(t.ID) >= 0 {
 						d.stale[t.ID] = true
+						if ok {
+							full[t.ID] = known
+						}
 					}
 				}
 				d.full.Set(full)
@@ -173,15 +181,26 @@ func (d *desk) follow(ctx context.Context) {
 
 // fetch reads all of a thread. If that fails, follow tries again.
 func (d *desk) fetch(id string) {
-	d.stale[id] = true
+	if d.reading[id] {
+		d.stale[id] = true
+		return
+	}
+	d.reading[id] = true
+	delete(d.stale, id)
 	go func() {
 		t, err := d.box.Thread(d.app.Context(), id)
 		d.app.Post(func() {
-			if err == nil {
-				d.keep(t)
-			}
-			if err == nil || errors.Is(err, mail.ErrNotFound) {
+			delete(d.reading, id)
+			switch {
+			case errors.Is(err, mail.ErrNotFound):
 				delete(d.stale, id)
+			case err != nil:
+				d.stale[id] = true
+			default:
+				d.keep(t)
+				if d.stale[id] {
+					d.fetch(id)
+				}
 			}
 		})
 	}()
@@ -221,6 +240,16 @@ func (d *desk) reply(key draftKey) mail.Reply {
 		return replies[key.reply]
 	}
 	return mail.Reply{}
+}
+
+// unsaved is a reply of the thread whose draft is not saved yet, or -1.
+func (d *desk) unsaved(id string) int {
+	for key := range d.edits.Get() {
+		if key.thread == id {
+			return key.reply
+		}
+	}
+	return -1
 }
 
 func (d *desk) setEdit(key draftKey, e edit) { d.edits.Set(with(d.edits.GetUntracked(), key, e)) }
@@ -263,7 +292,10 @@ func (d *desk) save(key draftKey) {
 	go func() {
 		t, err := d.box.Save(d.app.Context(), key.thread, key.reply, e.text, e.version)
 		d.app.Post(func() {
-			now := d.edits.GetUntracked()[key]
+			now, ok := d.edits.GetUntracked()[key]
+			if !ok {
+				return // given up meanwhile
+			}
 			now.saving = false
 			_, conflict := errors.AsType[*mail.Conflict](err)
 			switch {
@@ -335,7 +367,7 @@ func (d *desk) view(cx *core.Scope, copied func()) core.Node {
 			On:       func() bool { return d.filter.Get() == f }, OnChange: func(bool) { d.filter.Set(f) }})
 	}
 	shown := core.NewMemoFunc(cx, func() []mail.Thread { return d.shown(d.filter.Get()) },
-		func(a, b []mail.Thread) bool { return sameThreads(a, b) })
+		func(a, b []mail.Thread) bool { return slices.EqualFunc(a, b, sameSummary) })
 	current := core.NewMemo(cx, func() string {
 		for _, t := range shown.Get() {
 			if d.selected.Has(t.ID) {
@@ -395,22 +427,16 @@ func (d *desk) view(cx *core.Scope, copied func()) core.Node {
 	}}
 }
 
-func sameThreads(a, b []mail.Thread) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].ID != b[i].ID {
-			return false
-		}
-	}
-	return true
+// sameSummary is whether the list says the same about a and b.
+func sameSummary(a, b mail.Thread) bool {
+	return a.ID == b.ID && a.From == b.From && a.Subject == b.Subject && a.Intent == b.Intent && a.Need == b.Need &&
+		a.Mood == b.Mood && a.Received == b.Received && a.Drafted == b.Drafted
 }
 
 // sameShape is whether the detail of a can stay for b. Drafts and the chosen
 // reply change within it, so that a save does not take the owner's cursor away.
 func sameShape(a, b mail.Thread) bool {
-	return a.ID == b.ID && a.Body == b.Body && a.Subject == b.Subject && a.Drafted == b.Drafted && a.Need == b.Need &&
+	return sameSummary(a, b) && a.Body == b.Body && a.ReplyTo == b.ReplyTo &&
 		slices.EqualFunc(a.Replies, b.Replies, func(a, b mail.Reply) bool { return a.Direction == b.Direction })
 }
 
@@ -454,7 +480,13 @@ func (d *desk) detail(cx *core.Scope, t mail.Thread, copied func()) core.Node {
 	}
 	switch {
 	case t.Drafted:
-		children = append(children, note(cx, lucide.CircleCheck, colors.Up, locales.MailSaved(cx)))
+		children = append(children, note(cx, lucide.CircleCheck, colors.Up, locales.MailSaved(cx)),
+			core.Dynamic(func(cx *core.Scope) core.Node {
+				if i := d.unsaved(t.ID); i >= 0 {
+					return d.leftover(cx, draftKey{t.ID, i}, copied)
+				}
+				return nil
+			}))
 	case len(t.Replies) == 0:
 		children = append(children, note(cx, lucide.Info, colors.Warn, locales.MailNoDraft(cx)))
 	default:
@@ -493,6 +525,7 @@ func (d *desk) draft(cx *core.Scope, t mail.Thread, i int, copied func()) core.N
 		core.Show{When: func() bool { return d.edits.Get()[key].theirs }, Then: func(cx *core.Scope) core.Node {
 			return core.View{TestID: "conflict", Children: []core.Node{card(cx,
 				note(cx, lucide.TriangleAlert, colors.Warn, locales.MailConflict(cx)),
+				core.Text{TestID: "conflict-text", ContentFunc: func() string { return d.reply(key).Draft }, Selectable: core.SelectableOn, Style: core.Style{FontSize: 14, LineHeight: 22}},
 				row(
 					ui.Button{TestID: "conflict-theirs", Variant: ui.ButtonSecondary, Text: locales.MailConflictTheirs(cx), OnPress: func() { d.settle(key, false) }},
 					ui.Button{TestID: "conflict-mine", Variant: ui.ButtonSecondary, Text: locales.MailConflictMine(cx), OnPress: func() { d.settle(key, true) }},
@@ -512,6 +545,22 @@ func (d *desk) draft(cx *core.Scope, t mail.Thread, i int, copied func()) core.N
 			ui.Text(d.saveNote(cx), 12, ui.Regular, colors.Muted),
 		),
 	}}
+}
+
+// leftover is what the owner typed when somebody put a draft in Gmail first.
+// There is nothing left to save it to, but it is theirs to copy.
+func (d *desk) leftover(cx *core.Scope, key draftKey, copied func()) core.Node {
+	text := func() string { return d.text(key) }
+	return core.View{TestID: "leftover", Children: []core.Node{card(cx,
+		note(cx, lucide.TriangleAlert, ui.ColorsOf(cx).Warn, locales.MailLeftover(cx)),
+		core.Text{ContentFunc: text, Selectable: core.SelectableOn, Style: core.Style{FontSize: 14, LineHeight: 22}},
+		row(
+			ui.Button{TestID: "copy-draft", Variant: ui.ButtonSecondary, Icon: lucide.Copy, Text: locales.MailCopy(cx), OnPress: func() {
+				cx.SetClipboard(text())
+				copied()
+			}},
+			ui.Button{TestID: "leftover-drop", Variant: ui.ButtonSecondary, Text: locales.MailLeftoverDrop(cx), OnPress: func() { d.dropEdit(key) }},
+		))}}
 }
 
 func (d *desk) saveNote(cx *core.Scope) string {

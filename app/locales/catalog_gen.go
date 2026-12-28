@@ -137,6 +137,8 @@ const (
 	textMailOfflineShown
 	textMailUnsaved
 	textMailConflict
+	textMailLeftover
+	textMailLeftoverDrop
 	textMailConflictTheirs
 	textMailConflictMine
 	textMailSaved
@@ -237,6 +239,8 @@ var keyOfText = [numTexts]string{
 	"mailOfflineShown",
 	"mailUnsaved",
 	"mailConflict",
+	"mailLeftover",
+	"mailLeftoverDrop",
 	"mailConflictTheirs",
 	"mailConflictMine",
 	"mailSaved",
@@ -286,14 +290,14 @@ var keyOfText = [numTexts]string{
 }
 
 // textsZhHant are the messages without arguments in zh-Hant.
-var textsZhHant = i18n.NewTexts("Aimpact Kit今天客服設定顯示或隱藏側欄調整側欄寬度調整清單寬度編輯顯示方式視窗顯示側欄關閉取消重試示範資料：信件和客戶都是虛構的，不會寫入 Gmail。待回覆草稿待確認超過一天未回完成設定客戶來信連接 AI用來分類來信並擬回信前往設定連接 Gmail讀取客戶來信並存成草稿。這項功能還在開發中。尚未開放已完成全部尚未連接 Gmail連接功能還在開發中。完成後，客戶來信會列在這裡。這裡沒有信件客戶來信選一封信開始處理原信回覆方向回信草稿選一個回覆方向，就會顯示草稿。AI 沒有把握回答這封信，請自行回覆。複製回信已複製回信存到 Gmail 草稿示範模式不會寫入 Gmail。寫入 Gmail 的功能還在開發中。正在載入…連不上公司的資料，會自動重試目前離線，顯示的是先前的內容。還沒儲存，會自動重試。這份草稿剛才在別處改過，你的內容還沒儲存。用對方的版本保留我的草稿已存在 Gmail，請到 Gmail 檢查後送出。平和著急不滿AI 模型正在準備 AI 元件…AI 元件無法啟動已連接變更模型選擇模型搜尋模型找不到符合的模型服務商常用其他搜尋服務商找不到符合的服務商API 金鑰貼上金鑰已儲存，留空就沿用請先向服務商申請金鑰。金鑰只存在這台電腦的系統鑰匙圈。安裝 Pi貼上金鑰選擇模型完成Pi 是負責和 AI 服務商連線的免費程式，下載約 60 MB。安裝在應用自己的資料夾，不需要管理員權限。安裝正在檢查…Pi 版本已是最新版安裝沒有完成，原來的版本沒有變動。請檢查網路後重試。下一步上一步正在檢查…正在試跑…同意並試跑AI 已連接金鑰無效。請確認服務商選對了，再重新貼上金鑰。額度已用完。請到服務商加值，或改用其他服務商。等候太久沒有回應，請重試。服務商暫時無法使用，請稍後重試。無法存取系統鑰匙圈，金鑰沒有儲存。沒有成功。請檢查金鑰和網路後重試。",
+var textsZhHant = i18n.NewTexts("Aimpact Kit今天客服設定顯示或隱藏側欄調整側欄寬度調整清單寬度編輯顯示方式視窗顯示側欄關閉取消重試示範資料：信件和客戶都是虛構的，不會寫入 Gmail。待回覆草稿待確認超過一天未回完成設定客戶來信連接 AI用來分類來信並擬回信前往設定連接 Gmail讀取客戶來信並存成草稿。這項功能還在開發中。尚未開放已完成全部尚未連接 Gmail連接功能還在開發中。完成後，客戶來信會列在這裡。這裡沒有信件客戶來信選一封信開始處理原信回覆方向回信草稿選一個回覆方向，就會顯示草稿。AI 沒有把握回答這封信，請自行回覆。複製回信已複製回信存到 Gmail 草稿示範模式不會寫入 Gmail。寫入 Gmail 的功能還在開發中。正在載入…連不上公司的資料，會自動重試目前離線，顯示的是先前的內容。還沒儲存，會自動重試。這份草稿剛才在別處改過，你的內容還沒儲存。對方的版本：這封信的草稿已存到 Gmail，你剛才輸入的內容沒有存進去。捨棄我的內容用對方的版本保留我的草稿已存在 Gmail，請到 Gmail 檢查後送出。平和著急不滿AI 模型正在準備 AI 元件…AI 元件無法啟動已連接變更模型選擇模型搜尋模型找不到符合的模型服務商常用其他搜尋服務商找不到符合的服務商API 金鑰貼上金鑰已儲存，留空就沿用請先向服務商申請金鑰。金鑰只存在這台電腦的系統鑰匙圈。安裝 Pi貼上金鑰選擇模型完成Pi 是負責和 AI 服務商連線的免費程式，下載約 60 MB。安裝在應用自己的資料夾，不需要管理員權限。安裝正在檢查…Pi 版本已是最新版安裝沒有完成，原來的版本沒有變動。請檢查網路後重試。下一步上一步正在檢查…正在試跑…同意並試跑AI 已連接金鑰無效。請確認服務商選對了，再重新貼上金鑰。額度已用完。請到服務商加值，或改用其他服務商。等候太久沒有回應，請重試。服務商暫時無法使用，請稍後重試。無法存取系統鑰匙圈，金鑰沒有儲存。沒有成功。請檢查金鑰和網路後重試。",
 	[]uint16{
 		11, 6, 6, 6, 21, 18, 18, 6, 12, 6, 12, 6, 6, 6, 69, 9,
 		15, 18, 12, 12, 9, 30, 12, 12, 66, 12, 9, 6, 18, 72, 18, 12,
-		24, 6, 12, 12, 45, 51, 12, 15, 19, 33, 40, 15, 42, 45, 33, 63,
-		18, 12, 55, 6, 6, 6, 9, 25, 21, 9, 6, 6, 12, 12, 24, 9,
-		6, 6, 15, 27, 10, 12, 27, 81, 9, 12, 12, 6, 133, 6, 15, 9,
-		15, 78, 9, 9, 15, 15, 15, 12, 69, 69, 39, 48, 51, 51,
+		24, 6, 12, 12, 45, 51, 12, 15, 19, 33, 40, 15, 42, 45, 33, 81,
+		78, 18, 18, 12, 55, 6, 6, 6, 9, 25, 21, 9, 6, 6, 12, 12,
+		24, 9, 6, 6, 15, 27, 10, 12, 27, 81, 9, 12, 12, 6, 133, 6,
+		15, 9, 15, 78, 9, 9, 15, 15, 15, 12, 69, 69, 39, 48, 51, 51,
 	})
 
 // texts returns the messages without arguments in lang, nil for a
@@ -809,12 +813,26 @@ func MailUnsaved(cx *core.Scope) string { return textFor(cx, textMailUnsaved) }
 // MailUnsaved is the package's MailUnsaved in the language of msgs.
 func (msgs Messages) MailUnsaved() string { return msgs.text(textMailUnsaved) }
 
-// MailConflict says "這份草稿剛才在別處改過，你的內容還沒儲存。"
+// MailConflict says "這份草稿剛才在別處改過，你的內容還沒儲存。對方的版本："
 // in the language the app shows under cx.
 func MailConflict(cx *core.Scope) string { return textFor(cx, textMailConflict) }
 
 // MailConflict is the package's MailConflict in the language of msgs.
 func (msgs Messages) MailConflict() string { return msgs.text(textMailConflict) }
+
+// MailLeftover says "這封信的草稿已存到 Gmail，你剛才輸入的內容沒有存進去。"
+// in the language the app shows under cx.
+func MailLeftover(cx *core.Scope) string { return textFor(cx, textMailLeftover) }
+
+// MailLeftover is the package's MailLeftover in the language of msgs.
+func (msgs Messages) MailLeftover() string { return msgs.text(textMailLeftover) }
+
+// MailLeftoverDrop says "捨棄我的內容"
+// in the language the app shows under cx.
+func MailLeftoverDrop(cx *core.Scope) string { return textFor(cx, textMailLeftoverDrop) }
+
+// MailLeftoverDrop is the package's MailLeftoverDrop in the language of msgs.
+func (msgs Messages) MailLeftoverDrop() string { return msgs.text(textMailLeftoverDrop) }
 
 // MailConflictTheirs says "用對方的版本"
 // in the language the app shows under cx.
