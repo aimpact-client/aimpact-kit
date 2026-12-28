@@ -1,0 +1,44 @@
+package mail
+
+import (
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestHub(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /threads", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("If-None-Match") == `"1"` {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"1"`)
+		io.WriteString(w, `{"threads":[{"id":"a","sender":"Lin","mood":"upset","received_at":60,"drafted":true}]}`)
+	})
+	mux.HandleFunc("PUT /threads/a/replies/1", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		io.WriteString(w, `{"id":"a","chosen":1,"replies":[{},{"direction":"Refund","draft":"theirs","version":4}]}`)
+	})
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	hub := &Hub{Base: server.URL + "/", HTTP: server.Client()}
+
+	list, changed, err := hub.List(t.Context())
+	if err != nil || !changed || len(list) != 1 || list[0].From != "Lin" || list[0].Mood != Upset || !list[0].Drafted {
+		t.Fatalf("the first list is %+v, %v, %v", list, changed, err)
+	}
+	if _, changed, err := hub.List(t.Context()); changed || err != nil {
+		t.Fatalf("an unchanged list reports %v, %v", changed, err)
+	}
+	if _, err := hub.Thread(t.Context(), "hidden"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("a hidden thread answers %v", err)
+	}
+	_, err = hub.Save(t.Context(), "a", 1, "mine", 3)
+	conflict, ok := errors.AsType[*Conflict](err)
+	if !ok || conflict.Thread.Replies[1].Version != 4 {
+		t.Fatalf("a stale save answers %v", err)
+	}
+}

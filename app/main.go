@@ -3,6 +3,7 @@
 package main
 
 import (
+	"net/http"
 	"os"
 	"slices"
 
@@ -13,16 +14,45 @@ import (
 	"github.com/nsgo-dev/nsgo/ui"
 
 	"github.com/aimpact-client/aimpact-kit/app/locales"
+	"github.com/aimpact-client/aimpact-kit/mail"
 )
 
 func main() {
 	// --demo shows made-up mail, marked as such, to try the screens without an
 	// account.
 	demo := slices.Contains(os.Args[1:], "--demo")
-	nsgo.Run(func(app *core.Scope) { start(app, openEngine(app.DataDir()), demo) },
+	nsgo.Run(func(app *core.Scope) {
+		start(app, openEngine(app.DataDir()), openMail(app, demo), demo)
+	},
 		nsgo.WindowSize(1080, 720),
 		nsgo.WindowConstraints(core.WindowConstraints{MinWidth: 860, MinHeight: 560}),
 		nsgo.WindowMaterial(core.WindowMaterialSidebar))
+}
+
+// openMail returns the mail to show, or nil while there is none. Signing in to
+// a company's hub is still to come, so KIT_HUB reaches only one that runs on
+// this computer for development and takes KIT_HUB_AS at its word.
+func openMail(app *core.Scope, demo bool) mailbox {
+	if demo {
+		return newDemoMail(app.Now())
+	}
+	if base := os.Getenv("KIT_HUB"); base != "" {
+		return devHub(base, os.Getenv("KIT_HUB_AS"))
+	}
+	return nil
+}
+
+func devHub(base, as string) *mail.Hub {
+	return &mail.Hub{Base: base, HTTP: &http.Client{Transport: asMember(as)}}
+}
+
+// asMember names the member to a development hub.
+type asMember string
+
+func (m asMember) RoundTrip(request *http.Request) (*http.Response, error) {
+	request = request.Clone(request.Context())
+	request.Header.Set("X-As", string(m))
+	return http.DefaultTransport.RoundTrip(request)
 }
 
 const (
@@ -45,14 +75,14 @@ type state struct {
 }
 
 // start keeps the app's state and shows the main window.
-func start(app *core.Scope, open func() (*engine, error), demo bool) {
+func start(app *core.Scope, open func() (*engine, error), box mailbox, demo bool) {
 	s := &state{
 		app:     app,
 		page:    core.NewSignal(app, pageToday),
 		sidebar: core.NewPersisted(app, "sidebar.open", true, core.PersistOptions{}),
 		width:   core.NewPersisted(app, "sidebar.width", core.Points(0), core.PersistOptions{}),
 		toaster: ui.NewToaster(app),
-		desk:    newDesk(app, demo),
+		desk:    newDesk(app, box, demo),
 	}
 	s.ai = newAIState(app, open, func() {
 		s.toaster.Show(ui.ToastContent{Type: ui.ToastSuccess, Title: locales.AiSaved(app)})

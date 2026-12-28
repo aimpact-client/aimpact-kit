@@ -43,6 +43,14 @@ mailCopy: 複製回信
 mailCopied: 已複製回信
 mailSave: 存到 Gmail 草稿
 mailSaveDemo: 示範模式不會寫入 Gmail。
+mailSaveLater: 寫入 Gmail 的功能還在開發中。
+mailLoading: 正在載入…
+mailOffline: 連不上公司的資料，會自動重試
+mailOfflineShown: 目前離線，顯示的是先前的內容。
+mailUnsaved: 還沒儲存，會自動重試。
+mailConflict: 這份草稿剛才在別處改過，你的內容還沒儲存。
+mailConflictTheirs: 用對方的版本
+mailConflictMine: 保留我的
 mailSaved: 草稿已存在 Gmail，請到 Gmail 檢查後送出。
 moodCalm: 平和
 moodUrgent: 著急
