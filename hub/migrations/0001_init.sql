@@ -78,9 +78,9 @@ CREATE INDEX messages_in_order ON messages (thread_id, sent_at, id);
 CREATE TABLE gmail_drafts (
   message_id TEXT PRIMARY KEY REFERENCES messages(id), -- what it answers
   text TEXT NOT NULL, -- as somebody confirmed it
-  draft_id TEXT, -- Gmail's
+  draft TEXT, -- Gmail's id of the message in the draft, which is another one after every change
   done_at INTEGER, -- in seconds
-  CHECK (done_at IS NULL OR draft_id IS NOT NULL)
+  CHECK (done_at IS NULL OR draft IS NOT NULL)
 );
 CREATE INDEX gmail_drafts_waiting ON gmail_drafts (message_id) WHERE done_at IS NULL; -- all that the admin's computer asks for
 

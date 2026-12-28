@@ -45,7 +45,9 @@ npm --prefix hub run dev
 ```
 
 Then open <http://127.0.0.1:8787/?as=amy@shop.test> for the page phones use, and
-run this in `app/` for the window. `boss`, `ann` and `bob` each see other mail.
+run this in `app/` for the window. `boss`, `ann` and `bob` each see other mail. The
+hub keeps its data in `hub/dev/.wrangler`; delete that folder after a change to
+`hub/migrations`.
 
 ```bash
 KIT_HUB=http://127.0.0.1:8787 KIT_HUB_AS=ann@shop.test go tool nsgo dev

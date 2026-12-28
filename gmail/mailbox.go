@@ -133,7 +133,8 @@ func (m *Mailbox) Thread(ctx context.Context, id string) ([]Message, error) {
 }
 
 // Draft saves an answer to a message as a draft in its thread, and returns the
-// draft's id. When over is the message of a draft, it takes that one's place.
+// id of the draft's message, which is another one after every change. When over
+// is the message of a draft, the answer takes that one's place.
 func (m *Mailbox) Draft(ctx context.Context, thread string, to Message, text, over string) (string, error) {
 	raw, err := reply(to, text)
 	if err != nil {
@@ -141,25 +142,25 @@ func (m *Mailbox) Draft(ctx context.Context, thread string, to Message, text, ov
 	}
 	method, path := http.MethodPost, "drafts"
 	if over != "" {
-		id, err := m.DraftID(ctx, over)
+		id, err := m.draftOf(ctx, over)
 		if err != nil {
 			return "", err
 		}
 		method, path = http.MethodPut, "drafts/"+url.PathEscape(id)
 	}
-	var draft struct{ ID string }
+	var draft struct{ Message rawMessage }
 	body := map[string]any{"message": map[string]string{"threadId": thread, "raw": raw}}
 	if err := m.call(ctx, method, path, nil, body, &draft); err != nil {
 		return "", err
 	}
-	if draft.ID == "" {
-		return "", errors.New("gmail: the draft has no id")
+	if draft.Message.ID == "" {
+		return "", errors.New("gmail: the draft has no message")
 	}
-	return draft.ID, nil
+	return draft.Message.ID, nil
 }
 
-// DraftID returns the draft that has a message. A thread shows only the message.
-func (m *Mailbox) DraftID(ctx context.Context, message string) (string, error) {
+// draftOf returns the draft that has a message. A thread shows only the message.
+func (m *Mailbox) draftOf(ctx context.Context, message string) (string, error) {
 	query := url.Values{"maxResults": {"500"}}
 	for {
 		var page struct {

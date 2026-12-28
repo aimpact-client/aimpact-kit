@@ -34,6 +34,7 @@ mailList: 客戶來信
 mailPick: 選一封信開始處理
 mailOriginal: 原信
 mailReplyTo: "回覆會寄到 {address}"
+mailNoAddress: 這封信沒有可以回覆的信箱，不能存成草稿。
 mailDirections: 回覆方向
 mailDraft: 回信草稿
 mailPickDirection: 選一個回覆方向，就會顯示草稿。
@@ -78,9 +79,11 @@ companyTitle: 公司信箱
 companyDemo: 示範模式不會連接真的信箱。
 companyFailed: 沒有連上，請檢查後再試一次。
 companyRetry: 剛才沒有連上，會自動重試。
+hubTitle: 公司資料
 hubAddress: 公司網址
 hubID: Client ID
 hubSecret: Client Secret
+hubPaste: 貼上
 hubConnect: 連接
 hubNote: 填入 Cloudflare Access 的 service token。它只存在這台電腦的系統鑰匙圈，拿到它的人可以讀寫公司全部的信件。
 hubAddressWrong: 公司網址要以 https:// 開頭。

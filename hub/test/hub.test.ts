@@ -232,7 +232,7 @@ test("a confirmed answer locks the drafts until the customer writes again", asyn
   expect((await listed(amy, "ta")).state).toBe("queued");
   expect(await save(0)).toBe(409);
 
-  await run("UPDATE gmail_drafts SET draft_id = 'g', done_at = 50 WHERE message_id = 'ma'");
+  await run("UPDATE gmail_drafts SET draft = 'g', done_at = 50 WHERE message_id = 'ma'");
   expect((await listed(amy, "ta")).state).toBe("drafted");
   expect(await save(0)).toBe(409);
 
@@ -266,7 +266,7 @@ test("clients learn of changes to what they read, and of nothing else", async ()
   for (const change of [
     insertMessage("m2", "ta", "Lin", "One more thing", 60),
     "INSERT INTO gmail_drafts (message_id, text) VALUES ('m2', 'x')",
-    "UPDATE gmail_drafts SET draft_id = 'g', done_at = 70",
+    "UPDATE gmail_drafts SET draft = 'g', done_at = 70",
     "DELETE FROM gmail_drafts",
   ]) {
     const { etag } = await call(amy, "GET", "/threads");
@@ -327,7 +327,7 @@ test("only the owner's computer can sync, and to others there is nothing to see"
     ["PUT", "/mailbox", { address: "shop@example.com", history_id: "1" }],
     ["PUT", "/mail/g1", { subject: "x", messages: [letter("g1a", "x", 1)] }],
     ["PUT", "/history", { history_id: "1" }],
-    ["PUT", "/gmail-drafts/ma", { draft_id: "d" }],
+    ["PUT", "/gmail-drafts/ma", { draft: "d" }],
   ] as const) {
     expect(await call(ann, method, path, body), path).toEqual(await call(ann, method, "/nothing", body));
   }
@@ -345,21 +345,24 @@ test("a confirmed answer waits for Gmail, and answers what the person had read",
   expect((await confirm(amy, "ta", 1, "ma3")).json.state).toBe("queued");
   expect((await confirm(amy, "ta", 1, "ma3")).status).toBe(409);
   expect(await waiting()).toEqual([{ message_id: "ma3", thread_id: "ta", text: "We will", earlier: [] }]);
-  for (let i = 0; i < 2; i++) expect((await call(boss, "PUT", "/gmail-drafts/ma3", { draft_id: "d1" })).status).toBe(204);
+  for (let i = 0; i < 2; i++) expect((await call(boss, "PUT", "/gmail-drafts/ma3", { draft: "d1" })).status).toBe(204);
   expect(await waiting()).toEqual([]);
   expect((await listed(amy, "ta")).state).toBe("drafted");
 
   await run(insertMessage("ma4", "ta", "Lin", "Never mind the blue", 70));
   await reply(amy, "ta", "We will, in red", 1);
   await confirm(amy, "ta", 2, "ma4");
-  expect(await waiting()).toEqual([{ message_id: "ma4", thread_id: "ta", text: "We will, in red", earlier: ["We will"] }]);
+  expect(await waiting()).toEqual([{ message_id: "ma4", thread_id: "ta", text: "We will, in red", earlier: [{ draft: "d1", text: "We will" }] }]);
   const { results } = await DB.prepare("SELECT action, target FROM log WHERE action = 'confirm'").all();
   expect(results).toEqual([{ action: "confirm", target: "ta 0" }, { action: "confirm", target: "ta 0" }]);
 });
 
-test("an empty answer cannot be confirmed", async () => {
+test("what cannot become a draft cannot be confirmed", async () => {
   await reply(amy, "ta", " \n　", 0);
   expect((await confirm(amy, "ta", 1, "ma")).status).toBe(409);
+  await reply(amy, "ta", "We will", 1);
+  await run("UPDATE messages SET reply_to = '' WHERE id = 'ma'");
+  expect((await confirm(amy, "ta", 2, "ma")).status).toBe(409); // nowhere to send it
 });
 
 test("what was drafted for a question is gone once the shop has answered it", async () => {
@@ -380,8 +383,12 @@ test("whoever reads a conversation can close it and open it again", async () => 
   expect((await close(amy, "ma2x")).json.state).toBe("closed");
   expect(await listed(amy, "ta")).toBeUndefined();
   expect((await close(amy, "ma2x", false)).json.state).toBe("open");
+  await connect();
   await confirm(amy, "ta", 0, "ma2x");
-  expect((await close(amy, "ma2x")).status).toBe(409); // its answer is on the way
+  expect(await waiting()).toHaveLength(1);
+  expect((await close(amy, "ma2x")).json.state).toBe("closed");
+  expect(await waiting()).toEqual([]); // so one that Gmail refuses does not stay for ever
+  expect((await close(amy, "ma2x", false)).json.state).toBe("queued");
 });
 
 test("the time of the last sync shows even when nothing is new", async () => {

@@ -148,6 +148,9 @@ func (g *Google) Drafts(thread string) (out []Draft) {
 	return out
 }
 
+// Delete is the owner deleting a mail for good.
+func (g *Google) Delete(id string) { defer g.lock()(); g.drop(id) }
+
 // Edit is the owner changing a draft in Gmail, which makes a new message of it.
 func (g *Google) Edit(id, text string) {
 	defer g.lock()()

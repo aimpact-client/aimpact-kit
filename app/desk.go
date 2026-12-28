@@ -694,7 +694,7 @@ func (d *desk) detail(cx *core.Scope, t mail.Thread) core.Node {
 				return d.draft(cx, t, i)
 			}))
 	}
-	if t.State != mail.Queued && t.State != mail.Closed && !d.demo {
+	if t.State != mail.Closed && !d.demo {
 		children = append(children, row(ui.Button{TestID: "close-thread", Variant: ui.ButtonGhost, Icon: lucide.Archive, Text: locales.MailClose(cx),
 			// What is not saved would be out of sight.
 			Disabled: func() bool { return d.unsaved(t.ID) >= 0 },
@@ -727,10 +727,17 @@ func (d *desk) draft(cx *core.Scope, t mail.Thread, i int) core.Node {
 		core.Show{When: func() bool { return d.edits.Get()[key].failed }, Then: func(cx *core.Scope) core.Node {
 			return note(cx, lucide.CloudOff, colors.Warn, locales.MailUnsaved(cx))
 		}},
-		ui.Textf(func() string { return locales.MailReplyTo(cx, d.full.Get()[t.ID].ReplyTo) }, 12, ui.Regular, colors.Muted),
+		ui.Textf(func() string {
+			if to := d.full.Get()[t.ID].ReplyTo; to != "" {
+				return locales.MailReplyTo(cx, to)
+			}
+			return locales.MailNoAddress(cx)
+		}, 12, ui.Regular, colors.Muted),
 		row(
 			ui.Button{TestID: "save-draft", Text: locales.MailSave(cx), OnPress: func() { d.confirm(key) }, Busy: confirming, BusyLabel: locales.MailSaving(cx),
-				Disabled: func() bool { return d.demo || strings.TrimSpace(text()) == "" || d.edits.Get()[key].theirs }},
+				Disabled: func() bool {
+					return d.demo || strings.TrimSpace(text()) == "" || d.edits.Get()[key].theirs || d.full.Get()[t.ID].ReplyTo == ""
+				}},
 			ui.Button{TestID: "copy-draft", Variant: ui.ButtonSecondary, Icon: lucide.Copy, Text: locales.MailCopy(cx), OnPress: func() { d.copy(cx, text()) }},
 			ui.Text(d.saveNote(cx), 12, ui.Regular, colors.Muted),
 		),

@@ -122,9 +122,9 @@ func shorten(text string) string {
 }
 
 // write puts a confirmed answer into Gmail. A draft that holds the answer is one
-// that a crash kept from being recorded. A draft with an answer from before is
-// out of date, and the new one takes its place. Any other belongs to a person,
-// who may have changed ours, and stays.
+// that a crash kept from being recorded. One from before that is as we left it
+// is out of date, and the new one takes its place. Any other belongs to a
+// person, who may have changed ours, and stays.
 func write(ctx context.Context, hub *mail.Hub, box *gmail.Mailbox, answer mail.Waiting) error {
 	messages, err := box.Thread(ctx, answer.Thread)
 	if err != nil {
@@ -140,13 +140,11 @@ func write(ctx context.Context, hub *mail.Hub, box *gmail.Mailbox, answer mail.W
 			continue
 		}
 		if same(m.Text, answer.Text) {
-			id, err := box.DraftID(ctx, m.ID)
-			if err != nil {
-				return err
-			}
-			return hub.DraftWritten(ctx, answer.Message, id)
+			return hub.DraftWritten(ctx, answer.Message, m.ID)
 		}
-		if slices.ContainsFunc(answer.Earlier, func(text string) bool { return same(m.Text, text) }) {
+		// Google does not say that a change on its web page gives the draft
+		// another message, as one through the API does, so the text counts too.
+		if slices.ContainsFunc(answer.Earlier, func(w mail.Written) bool { return w.Draft == m.ID && same(m.Text, w.Text) }) {
 			over = m.ID
 		}
 	}
@@ -157,5 +155,8 @@ func write(ctx context.Context, hub *mail.Hub, box *gmail.Mailbox, answer mail.W
 	return hub.DraftWritten(ctx, answer.Message, id)
 }
 
-// same ignores how lines are broken, which a mail program may change.
-func same(a, b string) bool { return slices.Equal(strings.Fields(a), strings.Fields(b)) }
+// same ignores how lines are broken, which a mail program may change, and in
+// Chinese that adds a space where there was none.
+func same(a, b string) bool {
+	return strings.Join(strings.Fields(a), "") == strings.Join(strings.Fields(b), "")
+}

@@ -103,6 +103,7 @@ type companyState struct {
 
 	hub       *core.Signal[*mail.Hub] // nil until connected
 	form      *core.Signal[hubAccess]
+	changing  *core.Signal[bool] // the form shows while a hub is connected
 	checking  *core.Signal[bool]
 	hubFail   *core.Signal[error]
 	gmail     *core.Signal[gmailStatus]
@@ -113,6 +114,7 @@ func newCompanyState(app *core.Scope, d *desk, hub *mail.Hub, g google) *company
 	c := &companyState{app: app, ctx: app.Context(), desk: d, google: g,
 		hub:       core.NewSignal[*mail.Hub](app, nil),
 		form:      core.NewSignal(app, hubAccess{}),
+		changing:  core.NewSignal(app, false),
 		checking:  core.NewSignal(app, false),
 		hubFail:   core.NewSignalFunc[error](app, nil, nil),
 		gmail:     core.NewSignalFunc(app, gmailStatus{}, nil),
@@ -168,6 +170,8 @@ func (c *companyState) store(account string, what any) error {
 // use shows a hub's mail, and goes on with Gmail if this computer syncs it.
 func (c *companyState) use(hub *mail.Hub) {
 	c.stopGmail()
+	c.gmail.Set(gmailStatus{})
+	c.changing.Set(false)
 	c.hub.Set(hub)
 	c.desk.connect(hub)
 	go func() {
@@ -331,29 +335,43 @@ func (c *companyState) view(cx *core.Scope) core.Node {
 			switch {
 			case c.desk.demo:
 				return ui.Text(locales.CompanyDemo(cx), 13, ui.Regular, ui.ColorsOf(cx).Muted)
-			case c.hub.Get() == nil:
+			case c.hub.Get() == nil || c.changing.Get():
 				return c.hubForm(cx)
 			}
-			return c.gmailRow(cx)
+			return core.View{Style: core.Style{Gap: 12}, Children: []core.Node{
+				ui.FormSection{Children: []core.Node{ui.FormRow{Icon: lucide.Building, Title: locales.HubTitle(cx), Detail: c.hub.Get().Base,
+					Control: ui.Button{TestID: "hub-change", Variant: ui.ButtonSecondary, Size: ui.SizeSmall, Text: locales.AiChange(cx), OnPress: c.change}}}},
+				c.gmailRow(cx),
+			}}
 		}),
 	}}
 }
 
+// change opens the form for another hub, or for a new token to the same one.
+func (c *companyState) change() {
+	c.hubFail.Set(nil)
+	c.form.Set(hubAccess{Base: c.hub.GetUntracked().Base})
+	c.changing.Set(true)
+}
+
 func (c *companyState) hubForm(cx *core.Scope) core.Node {
-	field := func(id, title string, masked bool, part func(*hubAccess) *string) core.Node {
-		return ui.FormField{Title: title, Input: base.Input{TestID: id, Masked: masked, Disabled: c.checking.Get,
+	field := func(id, title, hint string, masked bool, part func(*hubAccess) *string) core.Node {
+		return ui.FormField{Title: title, Input: base.Input{TestID: id, Placeholder: hint, Masked: masked, Disabled: c.checking.Get,
 			AutoCapitalize: core.AutoCapitalizeNone, NoAutoCorrect: true,
 			Value:    func() string { form := c.form.Get(); return *part(&form) },
 			OnChange: func(v string) { c.form.Update(func(form hubAccess) hubAccess { *part(&form) = v; return form }) }}}
 	}
 	return core.View{Style: core.Style{Gap: 12}, Children: []core.Node{
 		ui.FormSection{Footer: locales.HubNote(cx), Children: []core.Node{
-			field("hub-address", locales.HubAddress(cx), false, func(h *hubAccess) *string { return &h.Base }),
-			field("hub-id", locales.HubID(cx), false, func(h *hubAccess) *string { return &h.ID }),
-			field("hub-secret", locales.HubSecret(cx), true, func(h *hubAccess) *string { return &h.Secret }),
+			field("hub-address", locales.HubAddress(cx), "https://", false, func(h *hubAccess) *string { return &h.Base }),
+			field("hub-id", locales.HubID(cx), locales.HubPaste(cx), false, func(h *hubAccess) *string { return &h.ID }),
+			field("hub-secret", locales.HubSecret(cx), locales.HubPaste(cx), true, func(h *hubAccess) *string { return &h.Secret }),
 		}},
 		row(ui.Button{TestID: "hub-connect", Text: locales.HubConnect(cx), OnPress: c.connect, Busy: c.checking.Get, BusyLabel: locales.AiChecking(cx),
-			Disabled: func() bool { f := c.form.Get(); return f.Base == "" || f.ID == "" || f.Secret == "" }}),
+			Disabled: func() bool { f := c.form.Get(); return f.Base == "" || f.ID == "" || f.Secret == "" }},
+			core.Show{When: c.changing.Get, Then: func(cx *core.Scope) core.Node {
+				return ui.Button{TestID: "hub-cancel", Variant: ui.ButtonGhost, Text: locales.Cancel(cx), OnPress: func() { c.changing.Set(false) }}
+			}}),
 		c.failNote(cx, c.hubFail.Get),
 	}}
 }

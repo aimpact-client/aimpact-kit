@@ -128,6 +128,7 @@ const (
 	textMailList
 	textMailPick
 	textMailOriginal
+	textMailNoAddress
 	textMailDirections
 	textMailDraft
 	textMailPickDirection
@@ -167,9 +168,11 @@ const (
 	textCompanyDemo
 	textCompanyFailed
 	textCompanyRetry
+	textHubTitle
 	textHubAddress
 	textHubID
 	textHubSecret
+	textHubPaste
 	textHubConnect
 	textHubNote
 	textHubAddressWrong
@@ -263,6 +266,7 @@ var keyOfText = [numTexts]string{
 	"mailList",
 	"mailPick",
 	"mailOriginal",
+	"mailNoAddress",
 	"mailDirections",
 	"mailDraft",
 	"mailPickDirection",
@@ -302,9 +306,11 @@ var keyOfText = [numTexts]string{
 	"companyDemo",
 	"companyFailed",
 	"companyRetry",
+	"hubTitle",
 	"hubAddress",
 	"hubID",
 	"hubSecret",
+	"hubPaste",
 	"hubConnect",
 	"hubNote",
 	"hubAddressWrong",
@@ -362,17 +368,17 @@ var keyOfText = [numTexts]string{
 }
 
 // textsZhHant are the messages without arguments in zh-Hant.
-var textsZhHant = i18n.NewTexts("Aimpact Kit今天客服設定顯示或隱藏側欄調整側欄寬度調整清單寬度編輯顯示方式視窗顯示側欄關閉取消重試示範資料：信件和客戶都是虛構的，不會寫入 Gmail。待回覆草稿待確認超過一天未回完成設定客戶來信連接 AI用來分類來信並擬回信前往設定連接 Gmail讀取客戶來信，並把確認過的回覆存成草稿已完成全部尚未連接公司到「設定」連接後，客戶來信會列在這裡。這裡沒有信件客戶來信選一封信開始處理原信回覆方向回信草稿選一個回覆方向，就會顯示草稿。AI 沒有把握回答這封信，請自行回覆。複製回信已複製回信存到 Gmail 草稿示範模式不會寫入 Gmail。存進 Gmail 後，由有 Gmail 權限的人檢查並送出。正在送出…自己寫連不上公司的資料，剛才的動作沒有完成，請再試一次。這封信剛才有新的變動，請看過最新內容後再按一次。結案已結案，客戶再來信時會重新打開復原正在載入…連不上公司的資料，會自動重試目前離線，顯示的是先前的內容。還沒儲存，會自動重試。這份草稿剛才在別處改過，你的內容還沒儲存。對方的版本：這封信剛才已經處理，你輸入的內容沒有存進去。捨棄我的內容用對方的版本保留我的草稿已存在 Gmail，請到 Gmail 檢查後送出。等待寫入 Gmail回覆已確認，等老闆的電腦寫入 Gmail 草稿。已回覆已經回覆客戶。客戶再來信時，會重新打開。已結案這封信已結案。客戶再來信時，會重新打開。平和著急不滿公司信箱示範模式不會連接真的信箱。沒有連上，請檢查後再試一次。剛才沒有連上，會自動重試。公司網址Client IDClient Secret連接填入 Cloudflare Access 的 service token。它只存在這台電腦的系統鑰匙圈，拿到它的人可以讀寫公司全部的信件。公司網址要以 https:// 開頭。連接 Gmail停止同步只有老闆的一台電腦需要連接請在瀏覽器選擇客服信箱，並勾選全部權限Google 的授權已失效，請重新連接。沒有取得全部權限。請重新連接，並在 Google 的畫面勾選每一項。公司已經連接另一個信箱，請選原本的那一個。只有老闆可以連接公司信箱。這個版本還沒有向 Google 登記，暫時不能連接。收到了，可以關閉這個分頁，回到 Aimpact Kit。從連接的那一刻起，寄到收件匣的每一封新信都會存進公司的 Cloudflare 帳號，電子報也包括在內。開放給店員之前，只有老闆看得到。App 不會寄信。停止同步後，要完全收回授權請到 Google 帳號設定。AI 模型正在準備 AI 元件…AI 元件無法啟動已連接變更模型選擇模型搜尋模型找不到符合的模型服務商常用其他搜尋服務商找不到符合的服務商API 金鑰貼上金鑰已儲存，留空就沿用請先向服務商申請金鑰。金鑰只存在這台電腦的系統鑰匙圈。安裝 Pi貼上金鑰選擇模型完成Pi 是負責和 AI 服務商連線的免費程式，下載約 60 MB。安裝在應用自己的資料夾，不需要管理員權限。安裝正在檢查…Pi 版本已是最新版安裝沒有完成，原來的版本沒有變動。請檢查網路後重試。下一步上一步正在檢查…正在試跑…同意並試跑AI 已連接金鑰無效。請確認服務商選對了，再重新貼上金鑰。額度已用完。請到服務商加值，或改用其他服務商。等候太久沒有回應，請重試。服務商暫時無法使用，請稍後重試。無法存取系統鑰匙圈，金鑰沒有儲存。沒有成功。請檢查金鑰和網路後重試。",
+var textsZhHant = i18n.NewTexts("Aimpact Kit今天客服設定顯示或隱藏側欄調整側欄寬度調整清單寬度編輯顯示方式視窗顯示側欄關閉取消重試示範資料：信件和客戶都是虛構的，不會寫入 Gmail。待回覆草稿待確認超過一天未回完成設定客戶來信連接 AI用來分類來信並擬回信前往設定連接 Gmail讀取客戶來信，並把確認過的回覆存成草稿已完成全部尚未連接公司到「設定」連接後，客戶來信會列在這裡。這裡沒有信件客戶來信選一封信開始處理原信這封信沒有可以回覆的信箱，不能存成草稿。回覆方向回信草稿選一個回覆方向，就會顯示草稿。AI 沒有把握回答這封信，請自行回覆。複製回信已複製回信存到 Gmail 草稿示範模式不會寫入 Gmail。存進 Gmail 後，由有 Gmail 權限的人檢查並送出。正在送出…自己寫連不上公司的資料，剛才的動作沒有完成，請再試一次。這封信剛才有新的變動，請看過最新內容後再按一次。結案已結案，客戶再來信時會重新打開復原正在載入…連不上公司的資料，會自動重試目前離線，顯示的是先前的內容。還沒儲存，會自動重試。這份草稿剛才在別處改過，你的內容還沒儲存。對方的版本：這封信剛才已經處理，你輸入的內容沒有存進去。捨棄我的內容用對方的版本保留我的草稿已存在 Gmail，請到 Gmail 檢查後送出。等待寫入 Gmail回覆已確認，等老闆的電腦寫入 Gmail 草稿。已回覆已經回覆客戶。客戶再來信時，會重新打開。已結案這封信已結案。客戶再來信時，會重新打開。平和著急不滿公司信箱示範模式不會連接真的信箱。沒有連上，請檢查後再試一次。剛才沒有連上，會自動重試。公司資料公司網址Client IDClient Secret貼上連接填入 Cloudflare Access 的 service token。它只存在這台電腦的系統鑰匙圈，拿到它的人可以讀寫公司全部的信件。公司網址要以 https:// 開頭。連接 Gmail停止同步只有老闆的一台電腦需要連接請在瀏覽器選擇客服信箱，並勾選全部權限Google 的授權已失效，請重新連接。沒有取得全部權限。請重新連接，並在 Google 的畫面勾選每一項。公司已經連接另一個信箱，請選原本的那一個。只有老闆可以連接公司信箱。這個版本還沒有向 Google 登記，暫時不能連接。收到了，可以關閉這個分頁，回到 Aimpact Kit。從連接的那一刻起，寄到收件匣的每一封新信都會存進公司的 Cloudflare 帳號，電子報也包括在內。開放給店員之前，只有老闆看得到。App 不會寄信。停止同步後，要完全收回授權請到 Google 帳號設定。AI 模型正在準備 AI 元件…AI 元件無法啟動已連接變更模型選擇模型搜尋模型找不到符合的模型服務商常用其他搜尋服務商找不到符合的服務商API 金鑰貼上金鑰已儲存，留空就沿用請先向服務商申請金鑰。金鑰只存在這台電腦的系統鑰匙圈。安裝 Pi貼上金鑰選擇模型完成Pi 是負責和 AI 服務商連線的免費程式，下載約 60 MB。安裝在應用自己的資料夾，不需要管理員權限。安裝正在檢查…Pi 版本已是最新版安裝沒有完成，原來的版本沒有變動。請檢查網路後重試。下一步上一步正在檢查…正在試跑…同意並試跑AI 已連接金鑰無效。請確認服務商選對了，再重新貼上金鑰。額度已用完。請到服務商加值，或改用其他服務商。等候太久沒有回應，請重試。服務商暫時無法使用，請稍後重試。無法存取系統鑰匙圈，金鑰沒有儲存。沒有成功。請檢查金鑰和網路後重試。",
 	[]uint16{
 		11, 6, 6, 6, 21, 18, 18, 6, 12, 6, 12, 6, 6, 6, 69, 9,
 		15, 18, 12, 12, 9, 30, 12, 12, 57, 9, 6, 18, 57, 18, 12, 24,
-		6, 12, 12, 45, 51, 12, 15, 19, 33, 62, 15, 9, 75, 72, 6, 45,
-		6, 15, 42, 45, 33, 81, 66, 18, 18, 12, 55, 18, 58, 9, 60, 9,
-		60, 6, 6, 6, 12, 39, 42, 39, 12, 9, 13, 6, 141, 37, 12, 12,
-		39, 57, 46, 86, 63, 39, 62, 60, 264, 9, 25, 21, 9, 6, 6, 12,
-		12, 24, 9, 6, 6, 15, 27, 10, 12, 27, 81, 9, 12, 12, 6, 133,
-		6, 15, 9, 15, 78, 9, 9, 15, 15, 15, 12, 69, 69, 39, 48, 51,
-		51,
+		6, 60, 12, 12, 45, 51, 12, 15, 19, 33, 62, 15, 9, 75, 72, 6,
+		45, 6, 15, 42, 45, 33, 81, 66, 18, 18, 12, 55, 18, 58, 9, 60,
+		9, 60, 6, 6, 6, 12, 39, 42, 39, 12, 12, 9, 13, 6, 6, 141,
+		37, 12, 12, 39, 57, 46, 86, 63, 39, 62, 60, 264, 9, 25, 21, 9,
+		6, 6, 12, 12, 24, 9, 6, 6, 15, 27, 10, 12, 27, 81, 9, 12,
+		12, 6, 133, 6, 15, 9, 15, 78, 9, 9, 15, 15, 15, 12, 69, 69,
+		39, 48, 51, 51,
 	})
 
 // texts returns the messages without arguments in lang, nil for a
@@ -801,6 +807,13 @@ func (msgs Messages) MailReplyTo(address string) string {
 		}
 	}
 }
+
+// MailNoAddress says "這封信沒有可以回覆的信箱，不能存成草稿。"
+// in the language the app shows under cx.
+func MailNoAddress(cx *core.Scope) string { return textFor(cx, textMailNoAddress) }
+
+// MailNoAddress is the package's MailNoAddress in the language of msgs.
+func (msgs Messages) MailNoAddress() string { return msgs.text(textMailNoAddress) }
 
 // MailDirections says "回覆方向"
 // in the language the app shows under cx.
@@ -1239,6 +1252,13 @@ func CompanyRetry(cx *core.Scope) string { return textFor(cx, textCompanyRetry) 
 // CompanyRetry is the package's CompanyRetry in the language of msgs.
 func (msgs Messages) CompanyRetry() string { return msgs.text(textCompanyRetry) }
 
+// HubTitle says "公司資料"
+// in the language the app shows under cx.
+func HubTitle(cx *core.Scope) string { return textFor(cx, textHubTitle) }
+
+// HubTitle is the package's HubTitle in the language of msgs.
+func (msgs Messages) HubTitle() string { return msgs.text(textHubTitle) }
+
 // HubAddress says "公司網址"
 // in the language the app shows under cx.
 func HubAddress(cx *core.Scope) string { return textFor(cx, textHubAddress) }
@@ -1259,6 +1279,13 @@ func HubSecret(cx *core.Scope) string { return textFor(cx, textHubSecret) }
 
 // HubSecret is the package's HubSecret in the language of msgs.
 func (msgs Messages) HubSecret() string { return msgs.text(textHubSecret) }
+
+// HubPaste says "貼上"
+// in the language the app shows under cx.
+func HubPaste(cx *core.Scope) string { return textFor(cx, textHubPaste) }
+
+// HubPaste is the package's HubPaste in the language of msgs.
+func (msgs Messages) HubPaste() string { return msgs.text(textHubPaste) }
 
 // HubConnect says "連接"
 // in the language the app shows under cx.

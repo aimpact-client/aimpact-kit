@@ -21,10 +21,16 @@ type Mailbox struct {
 
 // Waiting is a confirmed answer that is not in Gmail yet.
 type Waiting struct {
-	Message string   `json:"message_id"` // what it answers
-	Thread  string   `json:"thread_id"`
-	Text    string   `json:"text"`
-	Earlier []string `json:"earlier"` // the answers confirmed before in the same thread
+	Message string    `json:"message_id"` // what it answers
+	Thread  string    `json:"thread_id"`
+	Text    string    `json:"text"`
+	Earlier []Written `json:"earlier"`
+}
+
+// Written is a draft that was put into Gmail before in the same thread.
+type Written struct {
+	Draft string `json:"draft"` // Gmail's id of its message
+	Text  string `json:"text"`
 }
 
 // Incoming is a message from Gmail.
@@ -70,9 +76,10 @@ func (h *Hub) CaughtUp(ctx context.Context, history string) error {
 	return h.put(ctx, "/history", map[string]string{"history_id": history}, nil)
 }
 
-// DraftWritten says that the answer to a message is in Gmail.
+// DraftWritten says that the answer to a message is in Gmail, in a draft with
+// this message.
 func (h *Hub) DraftWritten(ctx context.Context, message, draft string) error {
-	return h.put(ctx, "/gmail-drafts/"+url.PathEscape(message), map[string]string{"draft_id": draft}, nil)
+	return h.put(ctx, "/gmail-drafts/"+url.PathEscape(message), map[string]string{"draft": draft}, nil)
 }
 
 func (h *Hub) put(ctx context.Context, path string, what, into any) error {

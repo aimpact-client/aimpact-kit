@@ -197,8 +197,8 @@ func TestCrashBeforeADraftIsRecorded(t *testing.T) {
 
 func TestFollowUpBeforeTheDraftIsSent(t *testing.T) {
 	b := start(t)
-	ours, theirs := b.Thread("ours"), b.Thread("theirs")
-	for _, id := range []string{ours, theirs} {
+	ours, theirs, copied := b.Thread("ours"), b.Thread("theirs"), b.Thread("copied")
+	for _, id := range []string{ours, theirs, copied} {
 		b.Receive(id, "lin@example.com", "Bag", "Is it leather?")
 		b.sync()
 		b.answer(id, "It is")
@@ -206,15 +206,18 @@ func TestFollowUpBeforeTheDraftIsSent(t *testing.T) {
 		b.Receive(id, "lin@example.com", "Re: Bag", "And the strap?")
 	}
 	b.Edit(b.Drafts(theirs)[0].ID, "It is, says the owner")
+	b.Edit(b.Drafts(copied)[0].ID, "It is") // with somebody in copy, say
 	b.sync()
 	first := b.Drafts(ours)[0].ID
 	b.answer(ours, "Both are")
 	b.answer(theirs, "Both are")
+	b.answer(copied, "Both are")
 	b.sync()
 	if d := b.drafts(ours, "Both are"); d[0].ID != first {
 		t.Fatal("made another draft instead of changing the one from before")
 	}
 	b.drafts(theirs, "It is, says the owner", "Both are")
+	b.drafts(copied, "It is", "Both are")
 }
 
 func TestAnswerThatAFollowUpOvertook(t *testing.T) {
@@ -252,18 +255,21 @@ func TestComputerThatWasOff(t *testing.T) {
 func TestOneBadAnswerDoesNotKeepTheOthers(t *testing.T) {
 	b := start(t)
 	bad, good := b.Thread("a-bad"), b.Thread("b-good")
-	b.Receive(bad, "no address", "Bag", "Hello")
+	b.Receive(bad, "lin@example.com", "Bag", "Hello")
+	b.Receive(bad, "lin@example.com", "Bag", "Hello again")
 	b.Receive(good, "lin@example.com", "Bag", "Hello")
 	b.sync()
 	b.answer(bad, "Hi")
 	b.answer(good, "Hi")
+	b.Delete(b.thread(bad).Asks())
 	err := Round(t.Context(), b.hub, b.box)
 	if failed, ok := errors.AsType[*DraftError](err); !ok || failed.Thread != bad {
 		t.Fatalf("the round ends with %v", err)
 	}
 	b.drafts(good, "Hi")
-	// It would fail in every later test on a real hub.
-	b.Receive(bad, "lin@example.com", "Bag", "From a real address now")
+	if _, err := b.hub.Close(t.Context(), bad, true, b.thread(bad).Asks()); err != nil {
+		t.Fatal(err)
+	}
 	b.sync()
 }
 
@@ -277,8 +283,8 @@ type fakeHub struct {
 }
 
 type answered struct {
-	thread, text string
-	done         bool
+	thread, text, draft string
+	done                bool
 }
 
 func newFakeHub(t *testing.T) *fakeHub {
@@ -301,8 +307,8 @@ func newFakeHub(t *testing.T) *fakeHub {
 			}
 			waiting := mail.Waiting{Message: message, Thread: a.thread, Text: a.text}
 			for other, e := range h.answers {
-				if e.thread == a.thread && other != message {
-					waiting.Earlier = append(waiting.Earlier, e.text)
+				if e.thread == a.thread && other != message && e.done {
+					waiting.Earlier = append(waiting.Earlier, mail.Written{Draft: e.draft, Text: e.text})
 				}
 			}
 			h.box.Drafts = append(h.box.Drafts, waiting)
@@ -332,7 +338,9 @@ func newFakeHub(t *testing.T) *fakeHub {
 		w.WriteHeader(http.StatusNoContent)
 	})
 	h.HandleFunc("PUT /gmail-drafts/{message}", func(w http.ResponseWriter, r *http.Request) {
-		h.answers[r.PathValue("message")].done = true
+		a := h.answers[r.PathValue("message")]
+		read(r, &struct{ Draft *string }{&a.draft})
+		a.done = true
 		w.WriteHeader(http.StatusNoContent)
 	})
 	show := func(w http.ResponseWriter, r *http.Request) {
@@ -360,12 +368,18 @@ func newFakeHub(t *testing.T) *fakeHub {
 		h.answers[thread.Asks()] = &answered{thread: thread.ID, text: thread.Replies[0].Draft}
 		show(w, r)
 	})
+	h.HandleFunc("PUT /threads/{id}/closed", func(w http.ResponseWriter, r *http.Request) {
+		h.threads[r.PathValue("id")].State = mail.Closed
+		show(w, r)
+	})
 	return h
 }
 
 func (h *fakeHub) state(t *mail.Thread) mail.State {
 	a := h.answers[t.Asks()]
 	switch {
+	case t.State == mail.Closed:
+		return mail.Closed
 	case t.Messages[len(t.Messages)-1].FromShop:
 		return mail.Answered
 	case a == nil:

@@ -82,7 +82,7 @@ func (d *demoMail) Close(ctx context.Context, id string, closed bool, message st
 	if err != nil {
 		return t, err
 	}
-	if t.State == mail.Queued || t.Asks() != message {
+	if t.Asks() != message {
 		return t, &mail.Conflict{Thread: t}
 	}
 	t.State = mail.Open

@@ -372,10 +372,6 @@ func TestConfirmAndClose(t *testing.T) {
 	if now, _ := box.Thread(t.Context(), "late"); now.Replies[0].Draft != "週四會到" {
 		t.Fatalf("confirmed %q", now.Replies[0].Draft)
 	}
-	if app.Exists("id:close-thread") {
-		t.Fatal("a thread with an answer on its way can be closed")
-	}
-
 	app.Press("id:threads >> text:晨光咖啡")
 	app.WaitFor("id:close-thread", 5*time.Second)
 	app.Press("id:close-thread")
@@ -393,13 +389,15 @@ func TestConfirmAndClose(t *testing.T) {
 func TestConnectTheCompany(t *testing.T) {
 	gm := gmailtest.New(t, "shop@example.com")
 	var arrived atomic.Int32
+	var token atomic.Value
+	token.Store("hub-secret")
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /threads", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, `{"threads":[]}`) })
 	mux.HandleFunc("/mailbox", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, `{"history_id":"1"}`) })
 	mux.HandleFunc("PUT /mail/", func(w http.ResponseWriter, _ *http.Request) { arrived.Add(1); w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("PUT /history", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	hub := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("CF-Access-Client-Id") != "sync.access" || r.Header.Get("CF-Access-Client-Secret") != "hub-secret" {
+		if r.Header.Get("CF-Access-Client-Id") != "sync.access" || r.Header.Get("CF-Access-Client-Secret") != token.Load() {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
@@ -454,6 +452,14 @@ func TestConnectTheCompany(t *testing.T) {
 	if kept := app.Secrets.Items(); len(kept) != 2 {
 		t.Fatalf("the secure store holds %d items, want the hub's and Gmail's", len(kept))
 	}
+	// A new token for the hub, as after a leak: the sync goes on with it.
+	app.Press("id:hub-change")
+	token.Store("new-secret")
+	app.Type("id:hub-id", "sync.access")
+	app.Screenshot("company-change")
+	try(hub.URL, "new-secret", "id:gmail-stop")
+	gm.Receive("t2", "lin@example.com", "Strap", "And the strap?")
+	app.WaitUntil(5*time.Second, func() bool { return arrived.Load() >= 2 })
 	app.Press("id:gmail-stop")
 	app.WaitFor("id:gmail-connect", 5*time.Second)
 	app.WaitUntil(5*time.Second, func() bool { return len(app.Secrets.Items()) == 1 })

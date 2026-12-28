@@ -52,7 +52,7 @@ const Close = z.strictObject({ closed: z.boolean(), message: z.string() });
 const historyId = z.string().regex(/^\d+$/);
 const Mailbox = z.strictObject({ address: z.email(), history_id: historyId });
 const History = z.strictObject({ history_id: historyId });
-const Written = z.strictObject({ draft_id: z.string().min(1) });
+const Written = z.strictObject({ draft: z.string().min(1) });
 const Mail = z.strictObject({
   subject: z.string(),
   messages: z.array(
@@ -125,7 +125,7 @@ export async function answer(request: Request, db: D1Database, who: Who): Promis
     case "PUT /history":
       return body(request, History, ({ history_id }) => caughtUp(db, history_id));
     case "PUT /gmail-drafts/*":
-      return body(request, Written, ({ draft_id }) => draftWritten(db, path[1]!, draft_id));
+      return body(request, Written, ({ draft }) => draftWritten(db, path[1]!, draft));
   }
   return missing();
 }
@@ -240,7 +240,7 @@ async function confirm(db: D1Database, me: Member, id: string, n: number, seen: 
          SELECT c.asks, r.draft
          FROM conversations c JOIN readable q ON q.id = c.queue_id JOIN replies r ON r.thread_id = c.id
          WHERE c.id = ?2 AND r.n = ?3 AND r.version = ?4 AND c.asks = ?5 AND c.state = 'open'
-           AND trim(r.draft, char(9, 10, 13, 32, 12288)) <> ''`,
+           AND c.reply_to <> '' AND trim(r.draft, char(9, 10, 13, 32, 12288)) <> ''`,
       )
       .bind(me.id, id, n, seen.version, seen.message),
     db.prepare("INSERT INTO log (member_id, action, target) SELECT ?, 'confirm', ? WHERE changes() = 1").bind(me.id, `${id} ${n}`),
@@ -252,7 +252,7 @@ async function confirm(db: D1Database, me: Member, id: string, n: number, seen: 
   return Response.json(thread, { status: confirmed!.meta.changes ? 200 : 409 });
 }
 
-/** Closes a conversation or opens it again, but not while an answer is on its way to Gmail. */
+/** Closes a conversation or opens it again. An answer on its way to Gmail waits until then. */
 async function close(db: D1Database, me: Member, id: string, change: z.infer<typeof Close>): Promise<Response> {
   const [changed, , ...read] = await db.batch<Record<string, unknown>>([
     db
@@ -260,7 +260,7 @@ async function close(db: D1Database, me: Member, id: string, change: z.infer<typ
         `${readable}
          UPDATE threads SET closed_at = CASE WHEN ?3 THEN coalesce(closed_at, unixepoch()) END
          WHERE id = ?2 AND EXISTS (
-           SELECT 1 FROM conversations c JOIN readable r ON r.id = c.queue_id WHERE c.id = ?2 AND c.asks = ?4 AND c.state <> 'queued')`,
+           SELECT 1 FROM conversations c JOIN readable r ON r.id = c.queue_id WHERE c.id = ?2 AND c.asks = ?4)`,
       )
       .bind(me.id, id, change.closed ? 1 : 0, change.message),
     db.prepare("INSERT INTO log (member_id, action, target) SELECT ?, ?, ? WHERE changes() = 1").bind(me.id, change.closed ? "close" : "reopen", id),
@@ -274,12 +274,12 @@ async function close(db: D1Database, me: Member, id: string, change: z.infer<typ
 async function getMailbox(db: D1Database): Promise<Response> {
   const [mailbox, drafts] = await db.batch<Record<string, unknown>>([
     db.prepare("SELECT address, history_id, synced_at FROM mailbox"),
-    // `earlier` are the answers confirmed before in the same conversation. One
-    // that was never sent is still in Gmail, and the new one takes its place.
+    // `earlier` are the drafts written before in the same conversation. One that
+    // nobody sent or changed is still in Gmail, and the new one takes its place.
     db.prepare(
       `SELECT g.message_id, c.id AS thread_id, g.text, (
-         SELECT json_group_array(e.text) FROM messages m JOIN gmail_drafts e ON e.message_id = m.id
-         WHERE m.thread_id = c.id AND m.id <> g.message_id) AS earlier
+         SELECT json_group_array(json_object('draft', e.draft, 'text', e.text)) FROM messages m JOIN gmail_drafts e ON e.message_id = m.id
+         WHERE m.thread_id = c.id AND e.done_at IS NOT NULL) AS earlier
        FROM gmail_drafts g JOIN messages q ON q.id = g.message_id JOIN conversations c ON c.id = q.thread_id
        WHERE g.done_at IS NULL AND c.asks = g.message_id AND c.state = 'queued'`,
     ),
@@ -335,7 +335,7 @@ async function caughtUp(db: D1Database, history: string): Promise<Response> {
 /** An answer is in Gmail. Saying so twice changes nothing. */
 async function draftWritten(db: D1Database, message: string, draft: string): Promise<Response> {
   const [, found] = await db.batch([
-    db.prepare("UPDATE gmail_drafts SET draft_id = ?, done_at = unixepoch() WHERE message_id = ? AND done_at IS NULL").bind(draft, message),
+    db.prepare("UPDATE gmail_drafts SET draft = ?, done_at = unixepoch() WHERE message_id = ? AND done_at IS NULL").bind(draft, message),
     db.prepare("SELECT 1 FROM gmail_drafts WHERE message_id = ?").bind(message),
   ]);
   return found!.results.length ? new Response(null, { status: 204 }) : missing();

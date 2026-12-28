@@ -156,7 +156,7 @@
       return button;
     }));
     $("editor").hidden = !answers || n === null;
-    $("to").textContent = "回覆會寄到 " + open.reply_to;
+    $("to").textContent = open.reply_to ? "回覆會寄到 " + open.reply_to : "這封信沒有可以回覆的信箱，不能存成草稿。";
     if (n !== null && !dirty && $("draft").value !== open.replies[n].draft) $("draft").value = open.replies[n].draft;
     // Once an answer is confirmed there is nothing left to save to. What was typed stays to copy.
     const late = !!theirs && theirs.state !== "open";
@@ -166,8 +166,7 @@
     $("other").textContent = theirs?.replies[n]?.draft ?? "";
     $("other").hidden = $("mine").hidden = late;
     $("draft").readOnly = late || sending;
-    $("confirm").disabled = sending || !!theirs || !$("draft").value.trim();
-    $("close").hidden = open.state === "queued";
+    $("confirm").disabled = sending || !!theirs || !open.reply_to || !$("draft").value.trim();
     $("close").disabled = sending;
     $("close").textContent = open.state === "closed" ? "重新打開" : "結案";
   }
@@ -291,7 +290,7 @@
     const closed = open.state !== "closed";
     send(() => "/closed", () => ({ closed }), closed ? "已結案" : "已重新打開");
   };
-  $("draft").oninput = () => { dirty = true; $("confirm").disabled = !$("draft").value.trim(); $("status").textContent = ""; clearTimeout(timer); timer = setTimeout(save, 800); };
+  $("draft").oninput = () => { dirty = true; $("confirm").disabled = !open.reply_to || !$("draft").value.trim(); $("status").textContent = ""; clearTimeout(timer); timer = setTimeout(save, 800); };
   $("theirs").onclick = () => { open = theirs; theirs = null; dirty = false; $("status").textContent = ""; showThread(); };
   $("mine").onclick = () => { open = theirs; theirs = null; showThread(); save(); };
   addEventListener("hashchange", route);
