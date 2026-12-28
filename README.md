@@ -13,6 +13,9 @@ Gmail, drafts replies with the shop's own AI account and never sends mail.
 | `mail/` | Reads that mail from the hub for the app, and saves drafts to it |
 | `worker/` | Deploys the built Worker to the user's Cloudflare account with `cf` |
 
+Decisions that hold today are in [`docs/adr`](docs/adr/), and what comes next is in
+[the plan](docs/company-platform-plan.md). Both are in Traditional Chinese.
+
 ## Development
 
 You need Go 1.27.5 and Node.js 22.19 or later.
