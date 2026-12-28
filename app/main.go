@@ -22,27 +22,19 @@ func main() {
 	// account.
 	demo := slices.Contains(os.Args[1:], "--demo")
 	nsgo.Run(func(app *core.Scope) {
-		start(app, openEngine(app.DataDir()), openMail(app, demo), demo)
+		start(app, openEngine(app.DataDir()), devHub(os.Getenv("KIT_HUB"), os.Getenv("KIT_HUB_AS")), realGoogle(), demo)
 	},
 		nsgo.WindowSize(1080, 720),
 		nsgo.WindowConstraints(core.WindowConstraints{MinWidth: 860, MinHeight: 560}),
 		nsgo.WindowMaterial(core.WindowMaterialSidebar))
 }
 
-// openMail returns the mail to show, or nil while there is none. Signing in to
-// a company's hub is still to come, so KIT_HUB reaches only one that runs on
-// this computer for development and takes KIT_HUB_AS at its word.
-func openMail(app *core.Scope, demo bool) mailbox {
-	if demo {
-		return newDemoMail(app.Now())
-	}
-	if base := os.Getenv("KIT_HUB"); base != "" {
-		return devHub(base, os.Getenv("KIT_HUB_AS"))
-	}
-	return nil
-}
-
+// devHub is a hub that runs on this computer for development, and takes the
+// member's address at its word. It is nil without a base.
 func devHub(base, as string) *mail.Hub {
+	if base == "" {
+		return nil
+	}
 	return &mail.Hub{Base: base, HTTP: &http.Client{Transport: asMember(as)}}
 }
 
@@ -72,23 +64,30 @@ type state struct {
 	toaster *ui.Toaster
 	ai      *aiState
 	desk    *desk
+	company *companyState
 }
 
-// start keeps the app's state and shows the main window.
-func start(app *core.Scope, open func() (*engine, error), box mailbox, demo bool) {
+// start keeps the app's state and shows the main window. Without a hub it opens
+// the one that this computer was connected to.
+func start(app *core.Scope, open func() (*engine, error), hub *mail.Hub, g google, demo bool) *state {
 	s := &state{
 		app:     app,
 		page:    core.NewSignal(app, pageToday),
 		sidebar: core.NewPersisted(app, "sidebar.open", true, core.PersistOptions{}),
 		width:   core.NewPersisted(app, "sidebar.width", core.Points(0), core.PersistOptions{}),
 		toaster: ui.NewToaster(app),
-		desk:    newDesk(app, box, demo),
 	}
+	s.desk = newDesk(app, s.toaster, demo)
+	if demo {
+		s.desk.connect(newDemoMail(app.Now()))
+	}
+	s.company = newCompanyState(app, s.desk, hub, g)
 	s.ai = newAIState(app, open, func() {
 		s.toaster.Show(ui.ToastContent{Type: ui.ToastSuccess, Title: locales.AiSaved(app)})
 	})
 	app.Effect(func() { desktop.SetApplicationMenu(app, s.menu()) })
 	nsgo.SetMainView(app, s.root)
+	return s
 }
 
 // The sidebar's look is a convenience, so a failed save only loses it at the
@@ -146,9 +145,9 @@ func (s *state) root(cx *core.Scope) core.Node {
 	content = append(content, core.Dynamic(func(cx *core.Scope) core.Node {
 		switch s.page.Get() {
 		case pageService:
-			return s.desk.view(cx, func() { s.toaster.Show(ui.ToastContent{Type: ui.ToastSuccess, Title: locales.MailCopied(cx)}) })
+			return s.desk.view(cx)
 		case pageSettings:
-			return s.ai.view(cx)
+			return page(s.company.view(cx), s.ai.view(cx))
 		}
 		return s.today(cx)
 	}))

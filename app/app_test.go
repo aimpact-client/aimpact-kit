@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"strings"
@@ -14,7 +17,10 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 
+	"github.com/aimpact-client/aimpact-kit/gmail"
+	"github.com/aimpact-client/aimpact-kit/gmail/gmailtest"
 	"github.com/aimpact-client/aimpact-kit/mail"
+	"github.com/aimpact-client/aimpact-kit/mailsync"
 	"github.com/aimpact-client/aimpact-kit/models"
 )
 
@@ -72,10 +78,9 @@ func (f *fakeAI) complete(c models.Connection, _ context.Context, _ models.Promp
 
 func startApp(t *testing.T, f *fakeAI, demo bool, opts ...nsgotest.Option) *nsgotest.App {
 	t.Helper()
-	t.Setenv("KIT_HUB", "")
 	opts = append([]nsgotest.Option{nsgotest.Size(1080, 720), nsgotest.Locale("zh-Hant-TW")}, opts...)
 	return nsgotest.StartApp(t, func(app *core.Scope) {
-		start(app, func() (*engine, error) { return f.engine(t.TempDir()), nil }, openMail(app, demo), demo)
+		start(app, func() (*engine, error) { return f.engine(t.TempDir()), nil }, nil, google{}, demo)
 	}, opts...)
 }
 
@@ -83,7 +88,8 @@ func startApp(t *testing.T, f *fakeAI, demo bool, opts ...nsgotest.Option) *nsgo
 func startShared(t *testing.T, box mailbox) *nsgotest.App {
 	t.Helper()
 	return nsgotest.StartApp(t, func(app *core.Scope) {
-		start(app, func() (*engine, error) { return (&fakeAI{}).engine(t.TempDir()), nil }, box, false)
+		s := start(app, func() (*engine, error) { return (&fakeAI{}).engine(t.TempDir()), nil }, nil, google{}, false)
+		s.desk.connect(box)
 	}, nsgotest.Size(1080, 720), nsgotest.Locale("zh-Hant-TW"))
 }
 
@@ -180,7 +186,7 @@ func TestKeyDoesNotFollowToAnotherService(t *testing.T) {
 func TestServiceWithoutMail(t *testing.T) {
 	app := startApp(t, &fakeAI{}, false)
 	app.Press("id:nav-service")
-	app.Find("text:尚未連接 Gmail")
+	app.Find("text:尚未連接公司")
 	app.Screenshot("service-disconnected")
 }
 
@@ -333,6 +339,153 @@ func TestSharedDraft(t *testing.T) {
 	app.WaitForGone("id:leftover", 2*time.Second)
 }
 
+// Answers go to Gmail as the owner sees them, and for the message that they saw.
+func TestConfirmAndClose(t *testing.T) {
+	box := newDemoMail(time.Now())
+	app := startShared(t, box)
+	state := func(id string, want mail.State) {
+		t.Helper()
+		app.WaitUntil(8*time.Second, func() bool { now, _ := box.Thread(t.Context(), id); return now.State == want })
+	}
+	app.Press("id:nav-service")
+	app.WaitFor("id:threads >> text:陳先生", 5*time.Second)
+	app.Press("id:threads >> text:陳先生")
+	app.WaitFor("id:draft", 5*time.Second) // the only direction
+	app.Clear("id:draft")
+	if app.Enabled("id:save-draft") {
+		t.Fatal("an empty answer can be confirmed")
+	}
+	app.Type("id:draft", "週四會到")
+	box.change(func(threads []mail.Thread) {
+		i := slices.IndexFunc(threads, func(t mail.Thread) bool { return t.ID == "late" })
+		threads[i].Messages = append(slices.Clone(threads[i].Messages), mail.Message{ID: "more", From: "陳先生", Sent: time.Now().Unix(), Body: "改寄到公司"})
+	})
+	app.Press("id:save-draft")
+	app.WaitFor("id:refused", 5*time.Second)
+	app.Find("id:messages >> text:改寄到公司")
+	state("late", mail.Open)
+	app.Screenshot("confirm-refused")
+	app.WaitUntil(5*time.Second, func() bool { return app.Enabled("id:save-draft") })
+	app.Press("id:save-draft")
+	state("late", mail.Queued)
+	app.WaitFor("text:等老闆的電腦寫入", 8*time.Second)
+	if now, _ := box.Thread(t.Context(), "late"); now.Replies[0].Draft != "週四會到" {
+		t.Fatalf("confirmed %q", now.Replies[0].Draft)
+	}
+	app.Press("id:threads >> text:晨光咖啡")
+	app.WaitFor("id:close-thread", 5*time.Second)
+	app.Press("id:close-thread")
+	state("bulk", mail.Closed)
+	app.WaitFor("text:復原", 5*time.Second)
+	if app.Exists("id:threads >> text:晨光咖啡") {
+		t.Fatal("a closed thread stays on the list")
+	}
+	app.Press("text:復原")
+	state("bulk", mail.Open)
+	app.WaitFor("id:threads >> text:晨光咖啡", 8*time.Second)
+}
+
+// The owner connects the hub and then Gmail, and mail arrives.
+func TestConnectTheCompany(t *testing.T) {
+	gm := gmailtest.New(t, "shop@example.com")
+	var arrived atomic.Int32
+	var token atomic.Value
+	token.Store("hub-secret")
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /threads", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, `{"threads":[]}`) })
+	mux.HandleFunc("/mailbox", func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, `{"history_id":"1"}`) })
+	mux.HandleFunc("PUT /mail/", func(w http.ResponseWriter, _ *http.Request) { arrived.Add(1); w.WriteHeader(http.StatusNoContent) })
+	mux.HandleFunc("PUT /history", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
+	hub := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("CF-Access-Client-Id") != "sync.access" || r.Header.Get("CF-Access-Client-Secret") != token.Load() {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
+	defer hub.Close()
+	normal := http.DefaultTransport
+	http.DefaultTransport = hub.Client().Transport
+	defer func() { http.DefaultTransport = normal }()
+
+	app := nsgotest.StartApp(t, func(app *core.Scope) {
+		start(app, func() (*engine, error) { return (&fakeAI{}).engine(t.TempDir()), nil }, nil,
+			google{client: func() (gmail.Client, error) { return gm.Client(), nil }, open: gm.Open}, false)
+	}, nsgotest.Size(1080, 720), nsgotest.Locale("zh-Hant-TW"))
+	app.Press("id:setup-gmail")
+	try := func(address, secret, want string) {
+		t.Helper()
+		app.Clear("id:hub-address")
+		app.Type("id:hub-address", address)
+		app.Clear("id:hub-secret")
+		app.Type("id:hub-secret", secret)
+		app.Press("id:hub-connect")
+		app.WaitFor(want, 5*time.Second)
+	}
+	app.Type("id:hub-id", "sync.access")
+	try("http://hub.test", "hub-secret", "text:公司網址要以 https:// 開頭")
+	try(hub.URL, "wrong", "text:沒有連上")
+	if kept := app.Secrets.Items(); len(kept) != 0 {
+		t.Fatalf("kept what did not work: %v", kept)
+	}
+	app.Screenshot("company-hub")
+	try(hub.URL, "hub-secret", "id:gmail-connect")
+	app.Screenshot("company-gmail")
+
+	gm.Receive("t1", "lin@example.com", "Bag", "Is it leather?")
+	app.Press("id:gmail-connect")
+	app.WaitUntil(5*time.Second, func() bool { return len(app.OpenedURLs) == 1 })
+	response, err := http.Get(app.OpenedURLs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, _ := io.ReadAll(response.Body)
+	response.Body.Close()
+	if !strings.Contains(string(page), "可以關閉") {
+		t.Fatalf("the browser ends at %q", page)
+	}
+	app.WaitFor("text:上次同步", 5*time.Second)
+	app.Screenshot("company-synced")
+	if arrived.Load() != 1 {
+		t.Fatalf("%d threads arrived, want 1", arrived.Load())
+	}
+	if kept := app.Secrets.Items(); len(kept) != 2 {
+		t.Fatalf("the secure store holds %d items, want the hub's and Gmail's", len(kept))
+	}
+	// A new token for the hub, as after a leak: the sync goes on with it.
+	app.Press("id:hub-change")
+	token.Store("new-secret")
+	app.Type("id:hub-id", "sync.access")
+	app.Screenshot("company-change")
+	try(hub.URL, "new-secret", "id:gmail-stop")
+	gm.Receive("t2", "lin@example.com", "Strap", "And the strap?")
+	app.WaitUntil(5*time.Second, func() bool { return arrived.Load() >= 2 })
+	app.Press("id:gmail-stop")
+	app.WaitFor("id:gmail-connect", 5*time.Second)
+	app.WaitUntil(5*time.Second, func() bool { return len(app.Secrets.Items()) == 1 })
+}
+
+func TestWhatARoundMeans(t *testing.T) {
+	before, now := time.Unix(1, 0), time.Unix(2, 0)
+	draft := &mailsync.DraftError{Thread: "a", Err: errors.New("no address")}
+	for _, c := range []struct {
+		err    error
+		phase  gmailPhase
+		synced time.Time
+		failed int
+	}{
+		{nil, gmailOn, now, 0},
+		{errors.New("no connection"), gmailOn, before, 0},
+		{errors.Join(draft, draft), gmailOn, now, 2},
+		{gmail.ErrSignedOut, gmailEnded, before, 0},
+	} {
+		got := gmailStatus{Phase: gmailOn, Synced: before}.after(c.err, now)
+		if got.Phase != c.phase || !got.Synced.Equal(c.synced) || got.Failed != c.failed {
+			t.Errorf("after %v: %+v", c.err, got)
+		}
+	}
+}
+
 // slowMail is a mailbox on a bad connection.
 type slowMail struct {
 	*demoMail
@@ -429,7 +582,7 @@ func TestOfficialPi(t *testing.T) {
 	open := openEngine(t.TempDir())
 	var e *engine
 	app := nsgotest.StartApp(t, func(app *core.Scope) {
-		start(app, func() (_ *engine, err error) { e, err = open(); return e, err }, nil, false)
+		start(app, func() (_ *engine, err error) { e, err = open(); return e, err }, nil, google{}, false)
 	},
 		nsgotest.Size(1080, 720), nsgotest.Locale("zh-Hant-TW"))
 	app.Press("id:nav-settings")

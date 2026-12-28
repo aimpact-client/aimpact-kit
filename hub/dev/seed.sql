@@ -23,7 +23,7 @@ INSERT INTO messages (id, thread_id, from_shop, from_name, from_address, reply_t
   ('size1', 'size', 0, '林小姐', 'lin@example.com', 'lin@example.com', '我上週買的外套收到後發現 M 號太小，肩膀很緊。吊牌還在，想換 L 號。如果沒有貨就直接退款。', unixepoch() - 93600),
   ('strap1', 'strap', 0, '李小姐', 'li@example.com', 'li@example.com', '包包很好用，請問背帶可以單買嗎？', unixepoch() - 7200),
   ('rent1', 'rent', 0, '房東', 'landlord@example.com', 'landlord@example.com', '明年的租約想跟您約時間談。', unixepoch() - 3600);
-INSERT INTO gmail_drafts (message_id, text, draft_id, done_at) VALUES ('care1', '張小姐您好：平常用乾布擦拭就可以了。', 'demo', unixepoch());
+INSERT INTO gmail_drafts (message_id, text, draft, done_at) VALUES ('care1', '張小姐您好：平常用乾布擦拭就可以了。', 'demo', unixepoch());
 INSERT INTO replies (thread_id, n, direction, draft) VALUES
   ('late', 0, '先安撫並查詢', '陳先生您好：
 

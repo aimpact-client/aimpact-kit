@@ -11,6 +11,7 @@ import (
 func TestHub(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /threads", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Synced-At", "70")
 		if r.Header.Get("If-None-Match") == `"1"` {
 			w.WriteHeader(http.StatusNotModified)
 			return
@@ -28,12 +29,12 @@ func TestHub(t *testing.T) {
 	defer server.Close()
 	hub := &Hub{Base: server.URL + "/", HTTP: server.Client()}
 
-	list, changed, err := hub.List(t.Context())
-	if err != nil || !changed || len(list) != 1 || list[0].From != "Lin" || list[0].Mood != Upset || list[0].State != Drafted {
-		t.Fatalf("the first list is %+v, %v, %v", list, changed, err)
+	list, err := hub.List(t.Context())
+	if err != nil || !list.Changed || len(list.Threads) != 1 || list.Threads[0].From != "Lin" || list.Threads[0].Mood != Upset || list.Threads[0].State != Drafted {
+		t.Fatalf("the first list is %+v, %v", list, err)
 	}
-	if _, changed, err := hub.List(t.Context()); changed || err != nil {
-		t.Fatalf("an unchanged list reports %v, %v", changed, err)
+	if list, err := hub.List(t.Context()); list.Changed || list.Synced.Unix() != 70 || err != nil {
+		t.Fatalf("an unchanged list is %+v, %v", list, err)
 	}
 	if _, err := hub.Thread(t.Context(), "hidden"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a hidden thread answers %v", err)

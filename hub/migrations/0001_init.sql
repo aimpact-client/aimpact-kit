@@ -31,15 +31,27 @@ CREATE TABLE grants (
   PRIMARY KEY (member_id, queue_id)
 ) WITHOUT ROWID;
 
--- A customer's conversation with what the AI made of it. What follows from its
--- messages is in the view `conversations`.
+-- The company's Gmail mailbox, which the admin's computer reads. There is one:
+-- Gmail's ids are its own to each mailbox, and an answer has to go back to the
+-- mailbox that the question came to.
+CREATE TABLE mailbox (
+  one INTEGER PRIMARY KEY DEFAULT 1 CHECK (one = 1),
+  address TEXT NOT NULL COLLATE NOCASE,
+  queue_id TEXT NOT NULL REFERENCES queues(id), -- where new conversations go
+  history_id TEXT NOT NULL, -- all of Gmail's changes up to this one are here
+  synced_at INTEGER NOT NULL -- in seconds, the last time that nothing was left to read
+);
+
+-- A customer's conversation with what the AI made of it, which is NULL until
+-- the AI has read it. What follows from its messages is in the view
+-- `conversations`.
 CREATE TABLE threads (
   id TEXT PRIMARY KEY,
   queue_id TEXT NOT NULL REFERENCES queues(id),
   subject TEXT NOT NULL,
-  intent TEXT NOT NULL,
-  need TEXT NOT NULL,
-  mood TEXT NOT NULL CHECK (mood IN ('calm', 'urgent', 'upset')),
+  intent TEXT,
+  need TEXT,
+  mood TEXT CHECK (mood IN ('calm', 'urgent', 'upset')),
   chosen INTEGER, -- the reply somebody last worked on
   closed_at INTEGER -- in seconds
 );
@@ -66,13 +78,15 @@ CREATE INDEX messages_in_order ON messages (thread_id, sent_at, id);
 CREATE TABLE gmail_drafts (
   message_id TEXT PRIMARY KEY REFERENCES messages(id), -- what it answers
   text TEXT NOT NULL, -- as somebody confirmed it
-  draft_id TEXT, -- Gmail's
+  draft TEXT, -- Gmail's id of the message in the draft, which is another one after every change
   done_at INTEGER, -- in seconds
-  CHECK (done_at IS NULL OR draft_id IS NOT NULL)
+  CHECK (done_at IS NULL OR draft IS NOT NULL)
 );
+CREATE INDEX gmail_drafts_waiting ON gmail_drafts (message_id) WHERE done_at IS NULL; -- all that the admin's computer asks for
 
 -- The directions an answer can take, each with its draft. Clients name one by
--- its place, so `n` counts from 0 without gaps.
+-- its place, so `n` counts from 0 without gaps. The direction is empty for the
+-- one that people write by themselves.
 CREATE TABLE replies (
   thread_id TEXT NOT NULL REFERENCES threads(id),
   n INTEGER NOT NULL,
@@ -88,7 +102,7 @@ CREATE TABLE replies (
 -- that another message from the customer opens an answered one by itself.
 CREATE VIEW conversations AS
 SELECT t.id, t.queue_id, t.subject, t.intent, t.need, t.mood, t.chosen, t.closed_at,
-  c.from_name AS sender, c.reply_to, c.sent_at AS last_at,
+  c.id AS asks, c.from_name AS sender, c.reply_to, c.sent_at AS last_at,
   -- What the customer waits for came with the first message since the shop's last.
   coalesce((
     SELECT min(w.sent_at) FROM messages w
@@ -120,6 +134,11 @@ BEGIN UPDATE queues SET rev = rev + 1 WHERE id = (SELECT queue_id FROM threads W
 -- Through its thread. A customer who writes again opens a closed one.
 CREATE TRIGGER message_added AFTER INSERT ON messages
 BEGIN UPDATE threads SET closed_at = CASE new.from_shop WHEN 1 THEN closed_at END WHERE id = new.thread_id; END;
+-- Once the shop has answered, what was drafted for that question is used up.
+CREATE TRIGGER shop_answered AFTER INSERT ON messages
+WHEN new.from_shop = 1 AND NOT EXISTS (
+  SELECT 1 FROM messages WHERE thread_id = new.thread_id AND from_shop = 0 AND (sent_at, id) > (new.sent_at, new.id))
+BEGIN UPDATE replies SET draft = '', version = version + 1 WHERE thread_id = new.thread_id AND draft <> ''; END;
 CREATE TRIGGER message_changed AFTER UPDATE ON messages
 BEGIN UPDATE queues SET rev = rev + 1 WHERE id = (SELECT queue_id FROM threads WHERE id = new.thread_id); END;
 CREATE TRIGGER gmail_draft_added AFTER INSERT ON gmail_drafts
