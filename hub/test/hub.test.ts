@@ -6,14 +6,14 @@ import hub from "../src/index.ts";
 const { DB, MIGRATIONS } = env as unknown as { DB: D1Database; MIGRATIONS: D1Migration[] };
 
 /** Calls the hub as Access would for somebody signed in with this address. */
-async function call(email: string | undefined, method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
+async function call(email: string | undefined, method: string, path: string, body?: unknown, headers: Record<string, string> = {}, db = DB) {
   const access = email ? { aud: "hub", getIdentity: async () => ({ email }) } : undefined;
   const request = new Request(`https://hub.test${path}`, {
     method,
     body: body === undefined ? undefined : JSON.stringify(body),
     headers: { ...(body !== undefined && { "Content-Type": "application/json" }), ...headers },
   });
-  const response = await hub.fetch(request, { DB }, { access } as unknown as ExecutionContext);
+  const response = await hub.fetch(request, { DB: db }, { access } as unknown as ExecutionContext);
   const text = await response.text();
   return { status: response.status, etag: response.headers.get("ETag"), text, json: text ? JSON.parse(text) : undefined };
 }
@@ -113,6 +113,47 @@ test("a draft is not saved over a newer one, and each save is on record", async 
   expect(late.json.replies[1]).toEqual({ direction: "Refund", draft: "from the phone", version: 1 });
   const { results } = await DB.prepare("SELECT member_id, action, target FROM log").all();
   expect(results).toEqual([{ member_id: "amy", action: "draft", target: "ta 1" }]);
+});
+
+test("the answer to a save holds that save, whatever comes right after it", async () => {
+  // Somebody else saves as soon as the first batch is done.
+  let others = 1;
+  const busy = new Proxy(DB, {
+    get(target, key) {
+      if (key !== "batch") return Reflect.get(target, key).bind(target);
+      return async (statements: D1PreparedStatement[]) => {
+        const results = await target.batch(statements);
+        if (others-- > 0) expect((await call(ann, "PUT", "/threads/ta/replies/0", { text: "Ann", version: 1 })).status).toBe(200);
+        return results;
+      };
+    },
+  });
+  const saved = await call(amy, "PUT", "/threads/ta/replies/0", { text: "Amy", version: 0 }, {}, busy);
+  expect(saved.status).toBe(200);
+  expect(saved.json.replies[0]).toMatchObject({ draft: "Amy", version: 1 });
+  expect((await call(amy, "PUT", "/threads/ta/replies/0", { text: "Amy again", version: 1 })).status).toBe(409);
+});
+
+test("an address names what it says, or nothing", async () => {
+  await DB.prepare("INSERT INTO threads SELECT '信 1/2', queue_id, sender, reply_to, subject, intent, need, mood, body, received_at, 0, NULL FROM threads WHERE id = 'ta'").run();
+  expect((await call(amy, "GET", `/threads/${encodeURIComponent("信 1/2")}`)).json.id).toBe("信 1/2");
+  for (const path of ["/threads/%", "/threads/ta/replies/", "/threads/ta/replies/-1", "/threads/ta/replies/0.0", "/threads/ta/replies/9"]) {
+    expect((await call(amy, "PUT", path, { text: "x", version: 0 })).status, path).toBe(404);
+  }
+  expect((await call(amy, "GET", "/threads/ta")).json.replies[0]).toMatchObject({ draft: "We will", version: 0 });
+});
+
+test("removing somebody moves their people up and opens nothing to them", async () => {
+  await call(ann, "PUT", "/members/amy/queues/a2");
+  await call(boss, "DELETE", "/members/ann/queues/a2"); // Amy keeps the grant, but it does not count
+  expect((await call(amy, "DELETE", "/members/ann")).status).toBe(404);
+  expect((await call(ann, "DELETE", "/members/bob")).status).toBe(404);
+  expect((await call(ann, "DELETE", "/members/ann")).status).toBe(404);
+
+  expect((await call(boss, "DELETE", "/members/ann")).status).toBe(204);
+  expect((await call(ann, "GET", "/threads")).status).toBe(403);
+  expect(await threads(amy)).toEqual(["ta"]);
+  expect((await call(boss, "GET", "/members")).json.below.map((m: { id: string; under: string }) => [m.id, m.under])).toEqual([["amy", "boss"], ["bob", "boss"]]);
 });
 
 test("a draft that waits in Gmail is not changed any more", async () => {

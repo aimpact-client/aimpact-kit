@@ -58,8 +58,9 @@
       <p class="small" id="to"></p>
     </div>
     <div id="conflict" role="alert" hidden>
-      <p>這份草稿剛才在別處改過，你的內容還沒儲存。</p>
-      <button id="theirs">用對方的版本</button><button id="mine">保留我的</button>
+      <p id="why"></p>
+      <p id="other" class="mail"></p>
+      <button id="theirs"></button><button id="mine">保留我的</button>
     </div>
   </div>
 </main>
@@ -128,12 +129,20 @@
     $("editor").hidden = !answers || n === null;
     $("to").textContent = "回覆會寄到 " + open.reply_to;
     if (n !== null && !dirty && $("draft").value !== open.replies[n].draft) $("draft").value = open.replies[n].draft;
+    // With the draft in Gmail there is nothing left to save to. What was typed stays to copy.
+    const late = !!theirs?.drafted;
     $("conflict").hidden = !theirs;
+    $("why").textContent = late ? "這封信的草稿已存到 Gmail，你剛才輸入的內容沒有存進去。需要的話請先複製。" : "這份草稿剛才在別處改過，你的內容還沒儲存。對方的版本：";
+    $("theirs").textContent = late ? "捨棄我的內容" : "用對方的版本";
+    $("other").textContent = theirs ? theirs.replies[n].draft : "";
+    $("other").hidden = $("mine").hidden = late;
+    $("draft").readOnly = late;
   }
 
   async function route() {
     await save();
-    const id = decodeURIComponent(location.hash.slice(1));
+    let id = "";
+    try { id = decodeURIComponent(location.hash.slice(1)); } catch { /* not an address of ours */ }
     if (open && id === open.id) return;
     if (dirty && !confirm("這份草稿還沒儲存，離開就會遺失。要離開嗎？")) {
       history.replaceState(null, "", "#" + encodeURIComponent(open.id));
@@ -174,6 +183,7 @@
         keepalive: document.hidden && text.length < 20000, // browsers limit what may outlive a page to 64 KB
       });
       if (response.status === 409) { theirs = await response.json(); $("status").textContent = "還沒儲存"; }
+      else if (response.status === 404) { $("status").textContent = "還沒儲存，這封信已不開放給你"; return; }
       else if (!response.ok) throw new Error(response.status);
       else { open = await response.json(); dirty = $("draft").value !== text; $("status").textContent = "已儲存"; }
     } catch {
@@ -188,8 +198,11 @@
   // An answer that a save has overtaken holds an older draft.
   const older = (thread) => thread.replies.some((reply, i) => reply.version < open.replies[i]?.version);
 
+  let polling = false;
   async function poll() {
-    if (document.hidden && threads) return;
+    // While somebody writes, their next save says whether anything changed.
+    if (polling || dirty || saving || theirs || (document.hidden && threads)) return;
+    polling = true;
     try {
       const response = await ask("/threads", { headers: tag ? { "If-None-Match": tag } : {} });
       if (!response.ok && response.status !== 304) throw new Error(response.status);
@@ -197,7 +210,7 @@
         let current = !open; // or else ask again next time
         threads = (await response.json()).threads;
         if (!open) showList();
-        else if (!dirty && !saving && !theirs) {
+        else if (!dirty && !saving) {
           const id = open.id, fresh = await ask("/threads/" + encodeURIComponent(id));
           if (fresh.status === 404) location.hash = "";
           else if (!fresh.ok) throw new Error(fresh.status);
@@ -209,7 +222,7 @@
         if (current) tag = response.headers.get("ETag");
       }
       if ($("status").textContent.startsWith("離線")) $("status").textContent = "";
-    } catch { $("status").textContent = "離線，顯示的是先前的內容"; }
+    } catch { $("status").textContent = "離線，顯示的是先前的內容"; } finally { polling = false; }
   }
 
   $("back").onclick = () => { location.hash = ""; };

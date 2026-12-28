@@ -54,7 +54,12 @@ export default {
     const me = await env.DB.prepare("SELECT id, name, manages FROM members WHERE email = ?").bind(email).first<Member>();
     if (!me) return Response.json({ error: "not_a_member" }, { status: 403 });
 
-    const path = new URL(request.url).pathname.split("/").slice(1);
+    let path: string[];
+    try {
+      path = new URL(request.url).pathname.split("/").slice(1).map(decodeURIComponent);
+    } catch {
+      return missing();
+    }
     const route = `${request.method} /${path.map((part, i) => (i % 2 ? "*" : part)).join("/")}`;
     switch (route) {
       case "GET /":
@@ -70,11 +75,13 @@ export default {
       case "GET /threads/*":
         return getThread(env.DB, me, path[1]!);
       case "PUT /threads/*/replies/*":
-        return body(request, Draft, (draft) => saveDraft(env.DB, me, path[1]!, Number(path[3]), draft));
+        return body(request, Draft, (draft) => saveDraft(env.DB, me, path[1]!, /^\d+$/.test(path[3]!) ? Number(path[3]) : -1, draft));
       case "GET /members":
         return listMembers(env.DB, me);
       case "POST /members":
         return body(request, NewMember, (member) => addMember(env.DB, me, member));
+      case "DELETE /members/*":
+        return removeMember(env.DB, me, path[1]!);
       case "PUT /members/*/queues/*":
         return setAccess(env.DB, me, path[1]!, path[3]!, true);
       case "DELETE /members/*/queues/*":
@@ -118,8 +125,9 @@ async function listThreads(db: D1Database, me: Member, known: string | null): Pr
   return Response.json({ threads: results.map((t) => ({ ...t, drafted: t.drafted === 1 })) }, { headers });
 }
 
-async function findThread(db: D1Database, me: Member, id: string) {
-  const [threads, replies] = await db.batch([
+/** The statements that read a thread, to run in one batch and give to `asThread`. */
+function selectThread(db: D1Database, me: Member, id: string): D1PreparedStatement[] {
+  return [
     db
       .prepare(
         `${readable}
@@ -128,19 +136,27 @@ async function findThread(db: D1Database, me: Member, id: string) {
       )
       .bind(me.id, id),
     db.prepare("SELECT direction, draft, version FROM replies WHERE thread_id = ? ORDER BY n").bind(id),
-  ]);
+  ];
+}
+
+function asThread([threads, replies]: D1Result[]) {
   const thread = threads!.results[0] as Record<string, unknown> | undefined;
   return thread && { ...thread, drafted: thread.drafted === 1, replies: replies!.results };
 }
 
 async function getThread(db: D1Database, me: Member, id: string): Promise<Response> {
-  const thread = await findThread(db, me, id);
+  const thread = asThread(await db.batch(selectThread(db, me, id)));
   return thread ? Response.json(thread) : missing();
 }
 
-/** Saves a draft written over the version it names, and never over a newer one. */
+/**
+ * Saves a draft written over the version it names, and never over a newer one.
+ * The thread is read back in the same transaction: with somebody else's later
+ * save in the answer, the client would take that version for its own and write
+ * over it.
+ */
 async function saveDraft(db: D1Database, me: Member, id: string, n: number, draft: z.infer<typeof Draft>): Promise<Response> {
-  const [saved] = await db.batch([
+  const [saved, , , ...read] = await db.batch([
     db
       .prepare(
         `${readable}
@@ -151,8 +167,9 @@ async function saveDraft(db: D1Database, me: Member, id: string, n: number, draf
       .bind(me.id, id, n, draft.text, draft.version),
     db.prepare("INSERT INTO log (member_id, action, target) SELECT ?, 'draft', ? WHERE changes() = 1").bind(me.id, `${id} ${n}`),
     db.prepare("UPDATE threads SET chosen = ? WHERE id = ? AND changes() = 1").bind(n, id),
+    ...selectThread(db, me, id),
   ]);
-  const thread = await findThread(db, me, id);
+  const thread = asThread(read);
   if (!thread?.replies[n]) return missing();
   return Response.json(thread, { status: saved!.meta.changes ? 200 : 409 });
 }
@@ -187,21 +204,39 @@ async function addMember(db: D1Database, me: Member, member: z.infer<typeof NewM
   return added!.meta.changes ? Response.json({ id }, { status: 201 }) : missing();
 }
 
+/**
+ * Removes somebody below. Whoever was under them moves up a level, and first
+ * loses the queues the removed member could not read: those were closed to
+ * them, and a shorter way to the owner must not open them again.
+ */
+async function removeMember(db: D1Database, me: Member, id: string): Promise<Response> {
+  const mine = "EXISTS (SELECT 1 FROM below WHERE member_id = ?1 AND id = ?2)";
+  const run = (sql: string) => db.prepare(`${sql} AND ${mine}`).bind(me.id, id);
+  const results = await db.batch([
+    run(`DELETE FROM grants WHERE member_id IN (SELECT id FROM below WHERE member_id = ?2)
+         AND queue_id NOT IN (SELECT queue_id FROM grants WHERE member_id = ?2)`),
+    run("UPDATE members SET parent_id = (SELECT parent_id FROM members WHERE id = ?2) WHERE parent_id = ?2"),
+    run("DELETE FROM grants WHERE member_id = ?2"),
+    run("DELETE FROM members WHERE id = ?2"),
+    db.prepare("INSERT INTO log (member_id, action, target) SELECT ?, 'remove_member', ? WHERE changes() = 1").bind(me.id, id),
+  ]);
+  return results[3]!.meta.changes ? new Response(null, { status: 204 }) : missing();
+}
+
 /** Opens a queue to somebody below, or closes it. Only what one reads oneself can be opened. */
 async function setAccess(db: D1Database, me: Member, member: string, queue: string, open: boolean): Promise<Response> {
-  const allowed = await db
-    .prepare(
-      `${readable}
-       SELECT 1 FROM below b JOIN readable r ON r.id = ?3 WHERE b.member_id = ?1 AND b.id = ?2`,
-    )
-    .bind(me.id, member, queue)
-    .first();
-  if (!allowed) return missing();
-  await db.batch([
-    open
-      ? db.prepare("INSERT INTO grants (member_id, queue_id) VALUES (?, ?) ON CONFLICT DO NOTHING").bind(member, queue)
-      : db.prepare("DELETE FROM grants WHERE member_id = ? AND queue_id = ?").bind(member, queue),
-    db.prepare("INSERT INTO log (member_id, action, target) VALUES (?, ?, ?)").bind(me.id, open ? "open_queue" : "close_queue", `${member} ${queue}`),
+  const allowed = "SELECT 1 FROM below b JOIN readable r ON r.id = ?3 WHERE b.member_id = ?1 AND b.id = ?2";
+  const run = (sql: string) => db.prepare(`${readable} ${sql}`).bind(me.id, member, queue);
+  const [found] = await db.batch([
+    run(allowed),
+    run(
+      open
+        ? `INSERT INTO grants (member_id, queue_id) SELECT ?2, ?3 WHERE EXISTS (${allowed}) ON CONFLICT DO NOTHING`
+        : `DELETE FROM grants WHERE member_id = ?2 AND queue_id = ?3 AND EXISTS (${allowed})`,
+    ),
+    db
+      .prepare("INSERT INTO log (member_id, action, target) SELECT ?, ?, ? WHERE changes() = 1")
+      .bind(me.id, open ? "open_queue" : "close_queue", `${member} ${queue}`),
   ]);
-  return new Response(null, { status: 204 });
+  return found!.results.length ? new Response(null, { status: 204 }) : missing();
 }

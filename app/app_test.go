@@ -249,6 +249,9 @@ func TestSharedDraft(t *testing.T) {
 	app.Type("id:draft", "桌面又寫")
 	app.WaitFor("id:conflict", 5*time.Second)
 	app.Screenshot("draft-conflict")
+	if got := app.Find("id:conflict-text").Text; got != "手機又寫" {
+		t.Fatalf("shows %q for the other draft", got)
+	}
 	draft("桌面又寫")
 	app.Press("id:conflict-mine")
 	app.WaitForGone("id:conflict", 5*time.Second)
@@ -256,6 +259,21 @@ func TestSharedDraft(t *testing.T) {
 		now, _ := box.Thread(t.Context(), "size")
 		return now.Replies[1].Draft == "桌面又寫"
 	})
+
+	// The draft goes to Gmail while the owner still writes.
+	app.Clear("id:draft")
+	app.Type("id:draft", "來不及存")
+	box.change(func(threads []mail.Thread) {
+		for i := range threads {
+			if threads[i].ID == "size" {
+				threads[i].Drafted, threads[i].Need = true, "已處理"
+			}
+		}
+	})
+	app.WaitFor("id:leftover >> text:來不及存", 8*time.Second)
+	app.WaitFor("id:threads >> text:已處理", 8*time.Second)
+	app.Press("id:leftover-drop")
+	app.WaitForGone("id:leftover", 2*time.Second)
 }
 
 // slowMail is a mailbox on a bad connection.

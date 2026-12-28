@@ -44,7 +44,8 @@ CREATE TABLE threads (
 );
 CREATE INDEX threads_by_queue ON threads (queue_id, received_at);
 
--- The directions an answer can take, each with its draft.
+-- The directions an answer can take, each with its draft. Clients name one by
+-- its place, so `n` counts from 0 without gaps.
 CREATE TABLE replies (
   thread_id TEXT NOT NULL REFERENCES threads(id),
   n INTEGER NOT NULL,
@@ -60,6 +61,11 @@ CREATE TRIGGER thread_changed AFTER UPDATE ON threads
 BEGIN UPDATE queues SET rev = rev + 1 WHERE id IN (old.queue_id, new.queue_id); END;
 CREATE TRIGGER thread_removed AFTER DELETE ON threads
 BEGIN UPDATE queues SET rev = rev + 1 WHERE id = old.queue_id; END;
+
+CREATE TRIGGER reply_added AFTER INSERT ON replies
+BEGIN UPDATE queues SET rev = rev + 1 WHERE id = (SELECT queue_id FROM threads WHERE id = new.thread_id); END;
+CREATE TRIGGER reply_changed AFTER UPDATE ON replies
+BEGIN UPDATE queues SET rev = rev + 1 WHERE id = (SELECT queue_id FROM threads WHERE id = new.thread_id); END;
 
 -- Who did what. No route returns it yet: it names people above the reader.
 CREATE TABLE log (

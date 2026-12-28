@@ -22,6 +22,8 @@ func TestHub(t *testing.T) {
 		w.WriteHeader(http.StatusConflict)
 		io.WriteString(w, `{"id":"a","chosen":1,"replies":[{},{"direction":"Refund","draft":"theirs","version":4}]}`)
 	})
+	mux.HandleFunc("GET /threads/expired", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/sign-in", http.StatusFound) })
+	mux.HandleFunc("GET /sign-in", func(w http.ResponseWriter, r *http.Request) { t.Error("followed the way to the sign-in page") })
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	hub := &Hub{Base: server.URL + "/", HTTP: server.Client()}
@@ -35,6 +37,9 @@ func TestHub(t *testing.T) {
 	}
 	if _, err := hub.Thread(t.Context(), "hidden"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a hidden thread answers %v", err)
+	}
+	if _, err := hub.Thread(t.Context(), "expired"); err == nil {
+		t.Fatal("takes a sign-in page for a thread")
 	}
 	_, err = hub.Save(t.Context(), "a", 1, "mine", 3)
 	conflict, ok := errors.AsType[*Conflict](err)

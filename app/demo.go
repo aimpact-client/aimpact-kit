@@ -24,6 +24,13 @@ func (d *demoMail) List(context.Context) ([]mail.Thread, bool, error) {
 	return slices.Clone(d.threads), changed, nil
 }
 
+func (d *demoMail) change(how func([]mail.Thread)) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	how(d.threads)
+	d.listed = false
+}
+
 func (d *demoMail) Thread(_ context.Context, id string) (mail.Thread, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -41,17 +48,15 @@ func (d *demoMail) Save(ctx context.Context, id string, reply int, text string, 
 	if err != nil {
 		return t, err
 	}
-	if t.Replies[reply].Version != version {
+	if t.Drafted || t.Replies[reply].Version != version {
 		return t, &mail.Conflict{Thread: t}
 	}
 	t.Replies[reply].Draft = text
 	t.Replies[reply].Version++
 	t.Chosen = &reply
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	i := slices.IndexFunc(d.threads, func(t mail.Thread) bool { return t.ID == id })
-	d.threads[i] = t
-	d.listed = false
+	d.change(func(threads []mail.Thread) {
+		threads[slices.IndexFunc(threads, func(t mail.Thread) bool { return t.ID == id })] = t
+	})
 	return t, nil
 }
 
