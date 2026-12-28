@@ -1,12 +1,12 @@
 ---
 schemaVersion: archcontext.adr/v1
-title: "手機使用網頁版，不做原生 App"
+title: "手機先用網頁版"
 decidedAt: 2026-12-28
 appliesTo:
   - hub
 ---
 
-# ADR-0006 · 手機使用網頁版，不做原生 App
+# ADR-0006 · 手機先用網頁版
 
 ## 決定
 
@@ -16,7 +16,7 @@ appliesTo:
 
 ## 原因
 
-員工不用安裝，更新也不用重裝。TestFlight 每個版本最多用 90 天，團隊以外的測試者還要等 Apple 審核第一個版本。Android 直接發 APK 可行，但要維護另一套簽章和更新流程，內容卻和網頁相同。
+員工不用安裝，更新也不用重裝。TestFlight 每個版本最多用 90 天，團隊以外的測試者還要等 Apple 審核第一個版本。Android 可以直接發 APK，日後需要時再加；它和網頁讀寫同一份資料，不影響這個決定。
 
 ## Retired Options
 
