@@ -9,6 +9,7 @@ Gmail, drafts replies with the shop's own AI account and never sends mail.
 | `models/` | Runs prompts through Pi with the user's API key and no tools, and checks each new Pi |
 | `pi/` | Installs and updates the official standalone Pi |
 | `gmail-mcp/` | Gmail MCP server for Cloudflare Workers: search, read, draft and label |
+| `hub/` | Worker and D1 database the company shares: who may read which mail, and the drafts |
 | `worker/` | Deploys the built Worker to the user's Cloudflare account with `cf` |
 
 ## Development
@@ -18,6 +19,8 @@ You need Go 1.27.5 and Node.js 22.19 or later.
 ```bash
 npm --prefix gmail-mcp install
 npm --prefix gmail-mcp test
+npm --prefix hub install
+npm --prefix hub test
 KIT_CF="node $PWD/gmail-mcp/node_modules/cf/bin/cf" go test ./...
 ```
 
