@@ -280,7 +280,7 @@ R2 等到需要附件或報表時再開通。
 | 事項 | 影響 |
 | --- | --- |
 | 把 Gmail 資料存到店主的 Cloudflare 帳號，Google 會不會要求額外安全評估 | 可能影響審核時間和成本，要取得書面答覆。客戶檔案的名稱和信箱也來自 Gmail，要一起問 |
-| 沒有自有網域時，herdr 怎麼經過 Cloudflare 連線 | 有自有網域時，已有機器這樣運作。Workers VPC 只讓 Worker 連進內網，不能讓老闆的電腦直接連店員的電腦，所以不採用。沒有網域時，候選做法是每台電腦安裝 Cloudflare One Client 並使用 Cloudflare Mesh，要驗證能不能限制成單向 |
+| 沒有自有網域時，herdr 怎麼經過 Cloudflare 連線 | 有自有網域時，已有機器這樣運作。Workers VPC 只讓 Worker 連進內網，不能讓老闆的電腦直接連店員的電腦，所以不採用。沒有網域時，候選做法是每台電腦安裝 Cloudflare One Client 並使用 Cloudflare Mesh，要驗證能不能限制成單向。裝了它之後，桌面 App 連 Worker 時，`ctx.access` 可能只有 `aud`、沒有信箱，要和下一項一起測；備案是驗證 `Cf-Access-Jwt-Assertion` |
 | Admin 電腦無人操作時怎麼登入 Worker | 人用 Access 登入，到期要重新登入。無人操作時適合用 Access 的 service token，但它沒有信箱，目前的 Worker 只認信箱，會拒絕它。要在真的帳號上確認 Worker 收到什麼，再決定怎麼對應到老闆 |
 | 只有一個人、一台電腦的店，要不要先開通 Cloudflare | 目前每家店都要先開通並填付款資料。第 0 期開通測試若有太多人卡在這一步，再考慮只存本機的模式 |
 | 不用 SSH 時，下層電腦上接收連線的程式 | 要確保只有上層連得到，本機的其他程式和網頁不能借用 |
