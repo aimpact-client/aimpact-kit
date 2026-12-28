@@ -1,0 +1,7 @@
+{
+  "name": "kit-hub-dev",
+  "main": "index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "d1_databases": [{ "binding": "DB", "database_name": "kit-hub-dev", "database_id": "local" }]
+}

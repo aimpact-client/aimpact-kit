@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { page } from "./page.ts";
 
 export interface Env {
   DB: D1Database;
@@ -15,6 +16,27 @@ interface Member {
  * about. The two must stay the same, or a guess would tell them apart.
  */
 const missing = () => Response.json({ error: "not_found" }, { status: 404 });
+
+/**
+ * Starts a statement with `readable`, the queues the member bound to ?1 can
+ * read. The owner reads all of them. Anybody else needs a grant, and so does
+ * everybody between them and the owner: nobody reads more than the level above,
+ * and taking a queue from a manager takes it from everybody below as well.
+ */
+const readable = `
+  WITH RECURSIVE up (id, parent_id) AS (
+    SELECT id, parent_id FROM members WHERE id = ?1
+    UNION
+    SELECT m.id, m.parent_id FROM up JOIN members m ON m.id = up.parent_id
+  ),
+  readable (id, name, rev) AS (
+    SELECT q.id, q.name, q.rev FROM queues q
+    WHERE EXISTS (SELECT 1 FROM up) AND NOT EXISTS (
+      SELECT 1 FROM up
+      WHERE up.parent_id IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM grants g WHERE g.member_id = up.id AND g.queue_id = q.id)
+    )
+  )`;
 
 const Draft = z.strictObject({ text: z.string().max(100_000), version: z.int().min(0) });
 const NewMember = z.strictObject({
@@ -35,14 +57,16 @@ export default {
     const path = new URL(request.url).pathname.split("/").slice(1);
     const route = `${request.method} /${path.map((part, i) => (i % 2 ? "*" : part)).join("/")}`;
     switch (route) {
+      case "GET /":
+        return page();
       case "GET /me":
         return whoami(env.DB, me);
       case "GET /threads":
-        return listThreads(env.DB, me);
+        return listThreads(env.DB, me, request.headers.get("If-None-Match"));
       case "GET /threads/*":
         return getThread(env.DB, me, path[1]!);
-      case "PUT /threads/*/draft":
-        return body(request, Draft, (draft) => saveDraft(env.DB, me, path[1]!, draft));
+      case "PUT /threads/*/replies/*":
+        return body(request, Draft, (draft) => saveDraft(env.DB, me, path[1]!, Number(path[3]), draft));
       case "GET /members":
         return listMembers(env.DB, me);
       case "POST /members":
@@ -57,39 +81,52 @@ export default {
 };
 
 async function body<T>(request: Request, schema: z.ZodType<T>, then: (value: T) => Promise<Response>): Promise<Response> {
+  // A page elsewhere can post plain text with the member's cookie, but not JSON.
+  if (!request.headers.get("Content-Type")?.startsWith("application/json")) {
+    return Response.json({ error: "invalid" }, { status: 415 });
+  }
   const parsed = schema.safeParse(await request.json().catch(() => undefined));
   return parsed.success ? then(parsed.data) : Response.json({ error: "invalid" }, { status: 400 });
 }
 
 async function whoami(db: D1Database, me: Member): Promise<Response> {
-  const { results } = await db
-    .prepare("SELECT q.id, q.name FROM readable r JOIN queues q ON q.id = r.queue_id WHERE r.member_id = ? ORDER BY q.name")
-    .bind(me.id)
-    .all();
+  const { results } = await db.prepare(`${readable} SELECT id, name FROM readable ORDER BY name`).bind(me.id).all();
   return Response.json({ id: me.id, name: me.name, manages: me.manages === 1, queues: results });
 }
 
-async function listThreads(db: D1Database, me: Member): Promise<Response> {
+/** The mail without its text. Clients ask every few seconds, so no news must cost little. */
+async function listThreads(db: D1Database, me: Member, known: string | null): Promise<Response> {
+  const queues = await db.prepare(`${readable} SELECT id, rev FROM readable ORDER BY id`).bind(me.id).all<{ id: string; rev: number }>();
+  const state = new TextEncoder().encode(JSON.stringify([me.id, queues.results.map(({ id, rev }) => [id, rev])]));
+  const etag = `"${new Uint8Array(await crypto.subtle.digest("SHA-256", state)).toHex()}"`;
+  const headers = { ETag: etag, "Cache-Control": "private, no-cache" };
+  // Cloudflare marks a tag as weak when it compresses the answer.
+  if (known?.replace(/^W\//, "") === etag) return new Response(null, { status: 304, headers });
   const { results } = await db
     .prepare(
-      `SELECT t.id, t.queue_id AS queue, t.sender, t.subject, t.received_at, t.version
-       FROM threads t JOIN readable r ON r.queue_id = t.queue_id
-       WHERE r.member_id = ? ORDER BY t.received_at DESC LIMIT 200`,
+      `${readable}
+       SELECT t.id, t.queue_id AS queue, t.sender, t.subject, t.intent, t.need, t.mood, t.received_at, t.drafted
+       FROM readable r JOIN threads t ON t.queue_id = r.id
+       ORDER BY t.received_at DESC LIMIT 500`,
     )
     .bind(me.id)
     .all();
-  return Response.json({ threads: results });
+  return Response.json({ threads: results.map((t) => ({ ...t, drafted: t.drafted === 1 })) }, { headers });
 }
 
-function findThread(db: D1Database, me: Member, id: string) {
-  return db
-    .prepare(
-      `SELECT t.id, t.queue_id AS queue, t.sender, t.subject, t.body, t.draft, t.version, t.received_at
-       FROM threads t JOIN readable r ON r.queue_id = t.queue_id
-       WHERE r.member_id = ? AND t.id = ?`,
-    )
-    .bind(me.id, id)
-    .first();
+async function findThread(db: D1Database, me: Member, id: string) {
+  const [threads, replies] = await db.batch([
+    db
+      .prepare(
+        `${readable}
+         SELECT t.id, t.queue_id AS queue, t.sender, t.reply_to, t.subject, t.intent, t.need, t.mood, t.body, t.received_at, t.drafted, t.chosen
+         FROM threads t JOIN readable r ON r.id = t.queue_id WHERE t.id = ?2`,
+      )
+      .bind(me.id, id),
+    db.prepare("SELECT direction, draft, version FROM replies WHERE thread_id = ? ORDER BY n").bind(id),
+  ]);
+  const thread = threads!.results[0] as Record<string, unknown> | undefined;
+  return thread && { ...thread, drafted: thread.drafted === 1, replies: replies!.results };
 }
 
 async function getThread(db: D1Database, me: Member, id: string): Promise<Response> {
@@ -98,18 +135,21 @@ async function getThread(db: D1Database, me: Member, id: string): Promise<Respon
 }
 
 /** Saves a draft written over the version it names, and never over a newer one. */
-async function saveDraft(db: D1Database, me: Member, id: string, draft: z.infer<typeof Draft>): Promise<Response> {
+async function saveDraft(db: D1Database, me: Member, id: string, n: number, draft: z.infer<typeof Draft>): Promise<Response> {
   const [saved] = await db.batch([
     db
       .prepare(
-        `UPDATE threads SET draft = ?, version = version + 1
-         WHERE id = ? AND version = ? AND queue_id IN (SELECT queue_id FROM readable WHERE member_id = ?)`,
+        `${readable}
+         UPDATE replies SET draft = ?4, version = version + 1
+         WHERE thread_id = ?2 AND n = ?3 AND version = ?5
+           AND EXISTS (SELECT 1 FROM threads t JOIN readable r ON r.id = t.queue_id WHERE t.id = ?2 AND t.drafted = 0)`,
       )
-      .bind(draft.text, id, draft.version, me.id),
-    db.prepare("INSERT INTO log (member_id, action, target) SELECT ?, 'draft', ? WHERE changes() = 1").bind(me.id, id),
+      .bind(me.id, id, n, draft.text, draft.version),
+    db.prepare("INSERT INTO log (member_id, action, target) SELECT ?, 'draft', ? WHERE changes() = 1").bind(me.id, `${id} ${n}`),
+    db.prepare("UPDATE threads SET chosen = ? WHERE id = ? AND changes() = 1").bind(n, id),
   ]);
   const thread = await findThread(db, me, id);
-  if (!thread) return missing();
+  if (!thread?.replies[n]) return missing();
   return Response.json(thread, { status: saved!.meta.changes ? 200 : 409 });
 }
 
@@ -147,8 +187,8 @@ async function addMember(db: D1Database, me: Member, member: z.infer<typeof NewM
 async function setAccess(db: D1Database, me: Member, member: string, queue: string, open: boolean): Promise<Response> {
   const allowed = await db
     .prepare(
-      `SELECT 1 FROM below b JOIN readable r ON r.member_id = b.member_id
-       WHERE b.member_id = ? AND b.id = ? AND r.queue_id = ?`,
+      `${readable}
+       SELECT 1 FROM below b JOIN readable r ON r.id = ?3 WHERE b.member_id = ?1 AND b.id = ?2`,
     )
     .bind(me.id, member, queue)
     .first();
