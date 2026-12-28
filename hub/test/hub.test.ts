@@ -39,7 +39,7 @@ beforeEach(async () => {
   await DB.batch(
     [
       "PRAGMA defer_foreign_keys = on",
-      "DELETE FROM log", "DELETE FROM grants", "DELETE FROM replies", "DELETE FROM gmail_drafts", "DELETE FROM messages", "DELETE FROM threads", "DELETE FROM queues", "DELETE FROM members",
+      "DELETE FROM log", "DELETE FROM grants", "DELETE FROM replies", "DELETE FROM gmail_drafts", "DELETE FROM messages", "DELETE FROM threads", "DELETE FROM mailbox", "DELETE FROM queues", "DELETE FROM members",
       `INSERT INTO members (id, email, name, parent_id, manages) VALUES
         ('boss', '${boss}', 'Secret Boss', NULL, 1), ('ann', '${ann}', 'Ann', 'boss', 1),
         ('amy', '${amy}', 'Amy', 'ann', 0), ('bob', '${bob}', 'Bob', 'boss', 1)`,
@@ -284,4 +284,112 @@ test("the page for phones runs its own script and no other", async () => {
   const response = await answer(new Request("https://hub.test/"), DB, { email: amy });
   const nonce = /<script nonce="([^"]+)"/.exec(await response.text())![1];
   expect(response.headers.get("Content-Security-Policy")).toContain(`script-src 'nonce-${nonce}'`);
+});
+
+// The admin's computer signs in as the owner.
+const letter = (id: string, body: string, sent_at: number, from_shop = false) => ({
+  id, from_shop, from_name: from_shop ? shop : "Mei", from_address: "mei@example.com", reply_to: "mei@example.com", body, sent_at,
+});
+const sendMail = async (thread: string, ...messages: ReturnType<typeof letter>[]) =>
+  expect((await call(boss, "PUT", `/mail/${thread}`, { subject: "A bag", messages })).status).toBe(204);
+const connect = () => call(boss, "PUT", "/mailbox", { address: "shop@example.com", history_id: "100" });
+const waiting = async () => (await call(boss, "GET", "/mailbox")).json.drafts;
+const reply = (who: string, thread: string, text: string, version: number) => call(who, "PUT", `/threads/${thread}/replies/0`, { text, version });
+const confirm = (who: string, thread: string, version: number, message: string) => call(who, "PUT", `/threads/${thread}/replies/0/confirmed`, { version, message });
+
+test("mail from Gmail is the owner's until its queue is opened, and comes once", async () => {
+  expect((await call(boss, "GET", "/mailbox")).status).toBe(404);
+  expect((await connect()).json).toMatchObject({ address: "shop@example.com", history_id: "100", drafts: [] });
+  await sendMail("g1", letter("g1a", "Is it leather?", 100));
+  const { etag } = await call(boss, "GET", "/threads");
+  await sendMail("g1", letter("g1a", "Is it leather?", 100));
+  expect((await call(boss, "GET", "/threads", undefined, { "If-None-Match": etag! })).status).toBe(304);
+
+  expect(await listed(boss, "g1")).toMatchObject({ sender: "Mei", subject: "A bag", intent: null, need: null, mood: null, state: "open" });
+  expect((await call(boss, "GET", "/threads/g1")).json).toMatchObject({ messages: [{ id: "g1a" }], replies: [{ direction: "", draft: "", version: 0 }] });
+  expect(await listed(ann, "g1")).toBeUndefined();
+  const { queue } = await listed(boss, "g1");
+  await call(boss, "PUT", `/members/ann/queues/${queue}`);
+  expect((await listed(ann, "g1")).id).toBe("g1");
+});
+
+test("a company has one mailbox, and connecting it again keeps its place", async () => {
+  await connect();
+  expect((await call(boss, "PUT", "/history", { history_id: "250" })).status).toBe(204);
+  expect((await call(boss, "PUT", "/mailbox", { address: "Shop@example.com", history_id: "999" })).json.history_id).toBe("250");
+  expect((await call(boss, "PUT", "/mailbox", { address: "other@example.com", history_id: "1" })).status).toBe(409);
+});
+
+test("only the owner's computer can sync, and to others there is nothing to see", async () => {
+  await connect();
+  for (const [method, path, body] of [
+    ["GET", "/mailbox", undefined],
+    ["PUT", "/mailbox", { address: "shop@example.com", history_id: "1" }],
+    ["PUT", "/mail/g1", { subject: "x", messages: [letter("g1a", "x", 1)] }],
+    ["PUT", "/history", { history_id: "1" }],
+    ["PUT", "/gmail-drafts/ma", { draft_id: "d" }],
+  ] as const) {
+    expect(await call(ann, method, path, body), path).toEqual(await call(ann, method, "/nothing", body));
+  }
+});
+
+test("a confirmed answer waits for Gmail, and answers what the person had read", async () => {
+  await connect();
+  expect((await reply(amy, "ta", "We will", 0)).status).toBe(200);
+  expect((await confirm(amy, "ta", 0, "ma")).status).toBe(409); // an older draft
+  await run(insertMessage("ma3", "ta", "Lin", "And in blue?", 60));
+  expect((await confirm(amy, "ta", 1, "ma")).status).toBe(409); // a question they had not seen
+  expect((await confirm(bob, "ta", 1, "ma3")).status).toBe(404);
+  expect(await waiting()).toEqual([]);
+
+  expect((await confirm(amy, "ta", 1, "ma3")).json.state).toBe("queued");
+  expect((await confirm(amy, "ta", 1, "ma3")).status).toBe(409);
+  expect(await waiting()).toEqual([{ message_id: "ma3", thread_id: "ta", text: "We will", earlier: [] }]);
+  for (let i = 0; i < 2; i++) expect((await call(boss, "PUT", "/gmail-drafts/ma3", { draft_id: "d1" })).status).toBe(204);
+  expect(await waiting()).toEqual([]);
+  expect((await listed(amy, "ta")).state).toBe("drafted");
+
+  await run(insertMessage("ma4", "ta", "Lin", "Never mind the blue", 70));
+  await reply(amy, "ta", "We will, in red", 1);
+  await confirm(amy, "ta", 2, "ma4");
+  expect(await waiting()).toEqual([{ message_id: "ma4", thread_id: "ta", text: "We will, in red", earlier: ["We will"] }]);
+  const { results } = await DB.prepare("SELECT action, target FROM log WHERE action = 'confirm'").all();
+  expect(results).toEqual([{ action: "confirm", target: "ta 0" }, { action: "confirm", target: "ta 0" }]);
+});
+
+test("an empty answer cannot be confirmed", async () => {
+  await reply(amy, "ta", " \n　", 0);
+  expect((await confirm(amy, "ta", 1, "ma")).status).toBe(409);
+});
+
+test("what was drafted for a question is gone once the shop has answered it", async () => {
+  await connect();
+  await sendMail("g1", letter("g1a", "Is it leather?", 100));
+  await reply(boss, "g1", "It is", 0);
+  await sendMail("g1", letter("g1a", "Is it leather?", 100), letter("g1b", "It is.", 200, true));
+  expect((await listed(boss, "g1")).state).toBe("answered");
+  await sendMail("g1", letter("g1c", "And the strap?", 300));
+  expect((await call(boss, "GET", "/threads/g1")).json).toMatchObject({ state: "open", replies: [{ draft: "", version: 2 }] });
+});
+
+test("whoever reads a conversation can close it and open it again", async () => {
+  const close = (who: string, message: string, closed = true) => call(who, "PUT", "/threads/ta/closed", { closed, message });
+  expect((await close(bob, "ma")).status).toBe(404);
+  await run(insertMessage("ma2x", "ta", "Lin", "Wait", 60));
+  expect((await close(amy, "ma")).status).toBe(409); // a message they had not seen
+  expect((await close(amy, "ma2x")).json.state).toBe("closed");
+  expect(await listed(amy, "ta")).toBeUndefined();
+  expect((await close(amy, "ma2x", false)).json.state).toBe("open");
+  await confirm(amy, "ta", 0, "ma2x");
+  expect((await close(amy, "ma2x")).status).toBe(409); // its answer is on the way
+});
+
+test("the time of the last sync shows even when nothing is new", async () => {
+  const get = (headers = {}) => answer(new Request("https://hub.test/threads", { headers }), DB, { email: amy });
+  expect((await get()).headers.has("Synced-At")).toBe(false);
+  await connect();
+  const first = await get();
+  await run("UPDATE mailbox SET synced_at = 12345");
+  const again = await get({ "If-None-Match": first.headers.get("ETag")! });
+  expect([again.status, again.headers.get("Synced-At")]).toEqual([304, "12345"]);
 });

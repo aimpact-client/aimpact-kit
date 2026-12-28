@@ -6,6 +6,7 @@ interface Member {
   id: string;
   name: string;
   manages: number;
+  owner: number;
 }
 
 /**
@@ -43,13 +44,37 @@ const NewMember = z.strictObject({
   manages: z.boolean().default(false),
 });
 
+/** The answer that somebody confirms, and the customer's message they saw last. */
+const Confirm = z.strictObject({ version: z.int().min(0), message: z.string() });
+const Close = z.strictObject({ closed: z.boolean(), message: z.string() });
+
+// What the admin's computer sends.
+const historyId = z.string().regex(/^\d+$/);
+const Mailbox = z.strictObject({ address: z.email(), history_id: historyId });
+const History = z.strictObject({ history_id: historyId });
+const Written = z.strictObject({ draft_id: z.string().min(1) });
+const Mail = z.strictObject({
+  subject: z.string(),
+  messages: z.array(
+    z.strictObject({
+      id: z.string().min(1),
+      from_shop: z.boolean(),
+      from_name: z.string(),
+      from_address: z.string(),
+      reply_to: z.string(),
+      body: z.string(),
+      sent_at: z.int(),
+    }),
+  ),
+});
+
 /** Nobody is signed in. */
 export const signIn = () => Response.json({ error: "sign_in" }, { status: 401 });
 
 /** Answers a request from somebody whom Access let in. */
 export async function answer(request: Request, db: D1Database, who: Who): Promise<Response> {
   const [column, name] = "token" in who ? ["token_id", who.token] : ["email", who.email];
-  const me = await db.prepare(`SELECT id, name, manages FROM members WHERE ${column} = ?`).bind(name).first<Member>();
+  const me = await db.prepare(`SELECT id, name, manages, parent_id IS NULL AS owner FROM members WHERE ${column} = ?`).bind(name).first<Member>();
   if (!me) return Response.json({ error: "not_a_member" }, { status: 403 });
 
   let path: string[];
@@ -74,6 +99,10 @@ export async function answer(request: Request, db: D1Database, who: Who): Promis
       return getThread(db, me, path[1]!);
     case "PUT /threads/*/replies/*":
       return body(request, Draft, (draft) => saveDraft(db, me, path[1]!, /^\d+$/.test(path[3]!) ? Number(path[3]) : -1, draft));
+    case "PUT /threads/*/replies/*/confirmed":
+      return body(request, Confirm, (seen) => confirm(db, me, path[1]!, /^\d+$/.test(path[3]!) ? Number(path[3]) : -1, seen));
+    case "PUT /threads/*/closed":
+      return body(request, Close, (change) => close(db, me, path[1]!, change));
     case "GET /members":
       return listMembers(db, me);
     case "POST /members":
@@ -84,6 +113,19 @@ export async function answer(request: Request, db: D1Database, who: Who): Promis
       return setAccess(db, me, path[1]!, path[3]!, true);
     case "DELETE /members/*/queues/*":
       return setAccess(db, me, path[1]!, path[3]!, false);
+  }
+  if (!me.owner) return missing();
+  switch (route) {
+    case "GET /mailbox":
+      return getMailbox(db);
+    case "PUT /mailbox":
+      return body(request, Mailbox, (mailbox) => openMailbox(db, mailbox));
+    case "PUT /mail/*":
+      return body(request, Mail, (mail) => addMail(db, path[1]!, mail));
+    case "PUT /history":
+      return body(request, History, ({ history_id }) => caughtUp(db, history_id));
+    case "PUT /gmail-drafts/*":
+      return body(request, Written, ({ draft_id }) => draftWritten(db, path[1]!, draft_id));
   }
   return missing();
 }
@@ -104,10 +146,15 @@ async function whoami(db: D1Database, me: Member): Promise<Response> {
 
 /** The mail without its text. Clients ask every few seconds, so no news must cost little. */
 async function listThreads(db: D1Database, me: Member, known: string | null): Promise<Response> {
-  const queues = await db.prepare(`${readable} SELECT id, rev FROM readable ORDER BY id`).bind(me.id).all<{ id: string; rev: number }>();
-  const state = new TextEncoder().encode(JSON.stringify([me.id, queues.results.map(({ id, rev }) => [id, rev])]));
+  const [queues, mailbox] = await db.batch<{ id: string; rev: number; synced_at: number }>([
+    db.prepare(`${readable} SELECT id, rev FROM readable ORDER BY id`).bind(me.id),
+    db.prepare("SELECT synced_at FROM mailbox"),
+  ]);
+  const state = new TextEncoder().encode(JSON.stringify([me.id, queues!.results.map(({ id, rev }) => [id, rev])]));
   const etag = `"${new Uint8Array(await crypto.subtle.digest("SHA-256", state)).toHex()}"`;
-  const headers = { ETag: etag, "Cache-Control": "private, no-cache" };
+  // Not in the answer itself, which stays the same while there is no news.
+  const synced = mailbox!.results[0]?.synced_at;
+  const headers = { ETag: etag, "Cache-Control": "private, no-cache", ...(synced && { "Synced-At": String(synced) }) };
   // Cloudflare marks a tag as weak when it compresses the answer.
   if (known?.replace(/^W\//, "") === etag) return new Response(null, { status: 304, headers });
   const { results } = await db
@@ -134,7 +181,7 @@ function selectThread(db: D1Database, me: Member, id: string): D1PreparedStateme
       )
       .bind(me.id, id),
     db.prepare("SELECT direction, draft, version FROM replies WHERE thread_id = ? ORDER BY n").bind(id),
-    db.prepare("SELECT from_name AS sender, from_shop, body, sent_at FROM messages WHERE thread_id = ? ORDER BY sent_at, id").bind(id),
+    db.prepare("SELECT id, from_name AS sender, from_shop, body, sent_at FROM messages WHERE thread_id = ? ORDER BY sent_at, id").bind(id),
   ];
 }
 
@@ -178,6 +225,120 @@ async function saveDraft(db: D1Database, me: Member, id: string, n: number, draf
   const thread = asThread(read);
   if (!thread?.replies[n]) return missing();
   return Response.json(thread, { status: saved!.meta.changes ? 200 : 409 });
+}
+
+/**
+ * Sends an answer on its way to Gmail. It answers the message that the person
+ * saw last: one that came meanwhile must not get an answer nobody meant for it.
+ */
+async function confirm(db: D1Database, me: Member, id: string, n: number, seen: z.infer<typeof Confirm>): Promise<Response> {
+  const [confirmed, , , ...read] = await db.batch<Record<string, unknown>>([
+    db
+      .prepare(
+        `${readable}
+         INSERT INTO gmail_drafts (message_id, text)
+         SELECT c.asks, r.draft
+         FROM conversations c JOIN readable q ON q.id = c.queue_id JOIN replies r ON r.thread_id = c.id
+         WHERE c.id = ?2 AND r.n = ?3 AND r.version = ?4 AND c.asks = ?5 AND c.state = 'open'
+           AND trim(r.draft, char(9, 10, 13, 32, 12288)) <> ''`,
+      )
+      .bind(me.id, id, n, seen.version, seen.message),
+    db.prepare("INSERT INTO log (member_id, action, target) SELECT ?, 'confirm', ? WHERE changes() = 1").bind(me.id, `${id} ${n}`),
+    db.prepare("UPDATE threads SET chosen = ? WHERE id = ? AND changes() = 1").bind(n, id),
+    ...selectThread(db, me, id),
+  ]);
+  const thread = asThread(read);
+  if (!thread?.replies[n]) return missing();
+  return Response.json(thread, { status: confirmed!.meta.changes ? 200 : 409 });
+}
+
+/** Closes a conversation or opens it again, but not while an answer is on its way to Gmail. */
+async function close(db: D1Database, me: Member, id: string, change: z.infer<typeof Close>): Promise<Response> {
+  const [changed, , ...read] = await db.batch<Record<string, unknown>>([
+    db
+      .prepare(
+        `${readable}
+         UPDATE threads SET closed_at = CASE WHEN ?3 THEN coalesce(closed_at, unixepoch()) END
+         WHERE id = ?2 AND EXISTS (
+           SELECT 1 FROM conversations c JOIN readable r ON r.id = c.queue_id WHERE c.id = ?2 AND c.asks = ?4 AND c.state <> 'queued')`,
+      )
+      .bind(me.id, id, change.closed ? 1 : 0, change.message),
+    db.prepare("INSERT INTO log (member_id, action, target) SELECT ?, ?, ? WHERE changes() = 1").bind(me.id, change.closed ? "close" : "reopen", id),
+    ...selectThread(db, me, id),
+  ]);
+  const thread = asThread(read);
+  return thread ? Response.json(thread, { status: changed!.meta.changes ? 200 : 409 }) : missing();
+}
+
+/** How far the mailbox is read, and the answers that wait to be written to it. */
+async function getMailbox(db: D1Database): Promise<Response> {
+  const [mailbox, drafts] = await db.batch<Record<string, unknown>>([
+    db.prepare("SELECT address, history_id, synced_at FROM mailbox"),
+    // `earlier` are the answers confirmed before in the same conversation. One
+    // that was never sent is still in Gmail, and the new one takes its place.
+    db.prepare(
+      `SELECT g.message_id, c.id AS thread_id, g.text, (
+         SELECT json_group_array(e.text) FROM messages m JOIN gmail_drafts e ON e.message_id = m.id
+         WHERE m.thread_id = c.id AND m.id <> g.message_id) AS earlier
+       FROM gmail_drafts g JOIN messages q ON q.id = g.message_id JOIN conversations c ON c.id = q.thread_id
+       WHERE g.done_at IS NULL AND c.asks = g.message_id AND c.state = 'queued'`,
+    ),
+  ]);
+  if (!mailbox!.results[0]) return missing();
+  return Response.json({
+    ...mailbox!.results[0],
+    drafts: drafts!.results.map((draft) => ({ ...draft, earlier: JSON.parse(draft.earlier as string) })),
+  });
+}
+
+/**
+ * Takes the company's mailbox, to read what comes from now on. Its queue is open
+ * to nobody, so only the owner reads the mail until they open it to somebody.
+ */
+async function openMailbox(db: D1Database, mailbox: z.infer<typeof Mailbox>): Promise<Response> {
+  const queue = crypto.randomUUID();
+  await db.batch([
+    db.prepare("INSERT INTO queues (id, name) SELECT ?, ? WHERE NOT EXISTS (SELECT 1 FROM mailbox)").bind(queue, mailbox.address),
+    db
+      .prepare("INSERT INTO mailbox (address, queue_id, history_id, synced_at) SELECT ?, ?, ?, unixepoch() WHERE changes() = 1")
+      .bind(mailbox.address, queue, mailbox.history_id),
+  ]);
+  const taken = await db.prepare("SELECT 1 FROM mailbox WHERE address = ?").bind(mailbox.address).first();
+  return taken ? getMailbox(db) : Response.json({ error: "other_mailbox" }, { status: 409 });
+}
+
+/** Adds the messages of a Gmail thread that are not here yet. */
+async function addMail(db: D1Database, id: string, mail: z.infer<typeof Mail>): Promise<Response> {
+  if (!(await db.prepare("SELECT 1 FROM mailbox").first())) return missing();
+  await db.batch([
+    db.prepare("INSERT INTO threads (id, queue_id, subject) SELECT ?, queue_id, ? FROM mailbox WHERE true ON CONFLICT DO NOTHING").bind(id, mail.subject),
+    // For people to answer in their own words.
+    db.prepare("INSERT INTO replies (thread_id, n, direction, draft) SELECT ?, 0, '', '' WHERE changes() = 1").bind(id),
+    // As one value, since D1 limits how many a statement and a request can have.
+    db
+      .prepare(
+        `INSERT INTO messages (id, thread_id, from_shop, from_name, from_address, reply_to, body, sent_at)
+         SELECT value ->> 'id', ?, value ->> 'from_shop', value ->> 'from_name', value ->> 'from_address', value ->> 'reply_to', value ->> 'body', value ->> 'sent_at'
+         FROM json_each(?) WHERE true ON CONFLICT DO NOTHING`,
+      )
+      .bind(id, JSON.stringify(mail.messages)),
+  ]);
+  return new Response(null, { status: 204 });
+}
+
+/** Nothing is left to read up to this change in Gmail. */
+async function caughtUp(db: D1Database, history: string): Promise<Response> {
+  const { meta } = await db.prepare("UPDATE mailbox SET history_id = ?, synced_at = unixepoch()").bind(history).run();
+  return meta.changes ? new Response(null, { status: 204 }) : missing();
+}
+
+/** An answer is in Gmail. Saying so twice changes nothing. */
+async function draftWritten(db: D1Database, message: string, draft: string): Promise<Response> {
+  const [, found] = await db.batch([
+    db.prepare("UPDATE gmail_drafts SET draft_id = ?, done_at = unixepoch() WHERE message_id = ? AND done_at IS NULL").bind(draft, message),
+    db.prepare("SELECT 1 FROM gmail_drafts WHERE message_id = ?").bind(message),
+  ]);
+  return found!.results.length ? new Response(null, { status: 204 }) : missing();
 }
 
 /** The member and everybody below. Who is above is not theirs to know. */
