@@ -112,6 +112,7 @@ AI 擬稿時可以參考客戶檔案，但有兩個條件：
 | --- | --- |
 | Gmail 授權 | 只在 Admin 電腦的系統鑰匙圈 |
 | 自動分類擬稿用的模型金鑰 | 只在 Admin 電腦的系統鑰匙圈 |
+| 背景同步用的 service token | Secret 只在 Admin 電腦的系統鑰匙圈，Worker 只存 Client ID |
 | 店員 agent 用的模型金鑰 | 各自的電腦，每台一把，設定用量上限 |
 | Cloudflare 登入 | 只在 Admin 電腦 |
 | D1 和 R2 | 平常只由 Worker 存取，下層電腦沒有任何金鑰。Admin 的 Cloudflare 登入有管理權限 |
@@ -224,7 +225,7 @@ Gmail 登入要等 8 天才有結果，應該最早開始。其餘可以和第 1
    - `gmail_drafts` 存已確認、等著寫入 Gmail 的回覆。客戶的每封來信最多一筆，重試時找得到同一筆。
    - 處理狀態有五種：處理中、等待寫入 Gmail、已存草稿、已回覆、已結案。除了結案時間，其餘由往來信件和 `gmail_drafts` 推算，所以客戶追問時會自動回到處理中。
    - 等待時間從店裡上次回覆後的第一封來信算起，客戶再追問不會重新計時。
-2. 定下 Admin 電腦無人操作時怎麼登入 Worker，見第 11 節。
+2. 讓 Admin 電腦無人操作時也能登入 Worker。做法見 [ADR-0007](adr/ADR-0007-admin-computer-signs-in-with-a-service-token.md)，Worker 端程式已完成。第 11 節的真帳號測試通過前，不開始第 3 步。
 3. 同步 Gmail。寫入草稿後、記錄完成前如果當機，Gmail 裡可能已經有這份草稿。重試前怎麼找到它，要在這一步驗證。另外要決定：
    - 草稿存進 Gmail 後還沒寄出，客戶又追問，第二份確認的回覆要取代舊草稿還是另存一份。不處理的話，同一串信會有兩份草稿。
    - 誰來結案。結案後才開始計算 30 天的刪除期限，目前還沒有結案的操作。
@@ -268,7 +269,7 @@ R2 等到需要附件或報表時再開通。
 | --- | --- |
 | Pi 安裝、更新、35 家模型服務 | 已完成，直接沿用 |
 | 桌面介面和示範信件 | 已完成，能讀寫 Worker 上的資料。登入公司的 Worker 還沒做 |
-| Cloudflare 登入和部署 | 已有程式，登入權限要增加 D1、Tunnel 和 Access |
+| Cloudflare 登入和部署 | 已有程式，登入權限要增加 D1、Tunnel 和 Access，包含建立 service token |
 | Gmail MCP Worker | 已完成，維持選用。啟用時 Gmail 授權會另存一份在 Cloudflare |
 | 共用資料 | `hub/` 有 Worker、D1 結構、成員權限和手機網頁，一串信可以存多封往來。只在本機跑過 |
 
@@ -287,13 +288,25 @@ R2 等到需要附件或報表時再開通。
 | --- | --- |
 | 把 Gmail 資料存到店主的 Cloudflare 帳號，Google 會不會要求額外安全評估 | 可能影響審核時間和成本，要取得書面答覆。客戶檔案的名稱和信箱也來自 Gmail，要一起問 |
 | 沒有自有網域時，herdr 怎麼經過 Cloudflare 連線 | 有自有網域時，已有機器這樣運作。Workers VPC 只讓 Worker 連進內網，不能讓老闆的電腦直接連店員的電腦，所以不採用。沒有網域時，候選做法是每台電腦安裝 Cloudflare One Client 並使用 Cloudflare Mesh，要驗證能不能限制成單向。裝了它之後，桌面 App 連 Worker 時，`ctx.access` 可能只有 `aud`、沒有信箱，要和下一項一起測；備案是驗證 `Cf-Access-Jwt-Assertion` |
-| Admin 電腦無人操作時怎麼登入 Worker | 人用 Access 登入，到期要重新登入。無人操作時適合用 Access 的 service token，但它沒有信箱，目前的 Worker 只認信箱，會拒絕它。要在真的帳號上確認 Worker 收到什麼，再決定怎麼對應到老闆 |
+| Worker 認不認得 Admin 電腦的 service token | 做法已定並寫好程式，但 `getIdentity()` 對 service token 回傳什麼，文件沒有寫明。欄位不符時 Worker 會拒絕登入，不會誤放。測試項目列在下面 |
 | 只有一個人、一台電腦的店，要不要先開通 Cloudflare | 目前每家店都要先開通並填付款資料。第 0 期開通測試若有太多人卡在這一步，再考慮只存本機的模式 |
 | 不用 SSH 時，下層電腦上接收連線的程式 | 要確保只有上層連得到，本機的其他程式和網頁不能借用 |
 | 桌面 App 用 Access 登入 | 官方支援非瀏覽器程式登入，還沒試過 |
 | 下層 agent 能不能送文字給上層 agent | 上次測試的兩個環境主機名稱相同，結果不算數，要用真機重測 |
 | Windows 上的 Cloudflare 工具和 herdr 安裝 | 尚未在乾淨的電腦測過 |
 | `cf` 的體積 | 它需要 Node，裝好約 221 MB。只在開啟多人功能時下載 |
+
+**真帳號的登入測試**
+
+用一個只回傳欄位名稱和 Client ID 的測試 Worker，不輸出 JWT 或 Secret，測完全部刪除。
+
+1. 人在瀏覽器登入：有信箱，沒有 token 欄位。
+2. 用允許的 token：`service_token_status` 為 true，`service_token_id` 等於 Client ID。
+3. 用另一組未允許的 token：被 Access 擋下，到不了 Worker。
+4. 不登入，只帶偽造的 `Cf-Access-Jwt-Assertion`：被擋下。
+5. 停用 token 後再連：立即被擋下。
+6. 開著 Cloudflare One Client 重做第 1、2 項。
+7. 以上都在 `workers.dev` 網址上測，因為多數店家沒有自己的網域。
 
 ## 12. 不做的事
 

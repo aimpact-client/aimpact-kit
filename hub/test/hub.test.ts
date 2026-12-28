@@ -5,9 +5,9 @@ import hub from "../src/index.ts";
 
 const { DB, MIGRATIONS } = env as unknown as { DB: D1Database; MIGRATIONS: D1Migration[] };
 
-/** Calls the hub as Access would for somebody signed in with this address. */
-async function call(email: string | undefined, method: string, path: string, body?: unknown, headers: Record<string, string> = {}, db = DB) {
-  const access = email ? { aud: "hub", getIdentity: async () => ({ email }) } : undefined;
+/** Calls the hub as Access would for somebody signed in with this address, or with this identity. */
+async function call(who: string | CloudflareAccessIdentity | undefined, method: string, path: string, body?: unknown, headers: Record<string, string> = {}, db = DB) {
+  const access = who ? { aud: "hub", getIdentity: async () => (typeof who === "string" ? { email: who } : who) } : undefined;
   const request = new Request(`https://hub.test${path}`, {
     method,
     body: body === undefined ? undefined : JSON.stringify(body),
@@ -65,6 +65,21 @@ test("each level reads what was opened to it", async () => {
 test("nobody gets in without Access, or without being a member", async () => {
   expect((await call(undefined, "GET", "/threads")).status).toBe(401);
   expect((await call("stranger@example.com", "GET", "/threads")).status).toBe(403);
+});
+
+test("the admin's computer signs in as the owner with its own token, and with no other", async () => {
+  await run("UPDATE members SET token_id = 'sync.access' WHERE id = 'boss'");
+  const status = async (who: CloudflareAccessIdentity) => (await call(who, "GET", "/me")).status;
+  const token = { service_token_status: true, service_token_id: "sync.access" };
+  expect((await call(token, "GET", "/me")).json).toMatchObject({ id: "boss", queues: { length: 4 } });
+
+  expect(await status({ ...token, service_token_id: "other.access" })).toBe(403);
+  expect(await status({ ...token, service_token_id: "other.access", email: boss })).toBe(403);
+  expect(await status({ service_token_status: true })).toBe(401);
+  expect(await status({ service_token_status: false, service_token_id: "sync.access" })).toBe(401);
+  expect(await status({})).toBe(401);
+  await expect(run("UPDATE members SET token_id = 'ann.access' WHERE id = 'ann'")).rejects.toThrow(/CHECK/);
+  expect((await call(boss, "GET", "/members")).text).not.toContain("sync.access");
 });
 
 test("what is above looks the same as what does not exist", async () => {

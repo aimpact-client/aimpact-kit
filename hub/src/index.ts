@@ -49,9 +49,9 @@ const NewMember = z.strictObject({
 export default {
   async fetch(request: Request, env: Env, ctx: Pick<ExecutionContext, "access">): Promise<Response> {
     // Cloudflare Access signs people in. Without it in front, nobody gets in.
-    const email = (await ctx.access?.getIdentity())?.email;
-    if (!email) return Response.json({ error: "sign_in" }, { status: 401 });
-    const me = await env.DB.prepare("SELECT id, name, manages FROM members WHERE email = ?").bind(email).first<Member>();
+    const find = memberOf(env.DB, await ctx.access?.getIdentity());
+    if (!find) return Response.json({ error: "sign_in" }, { status: 401 });
+    const me = await find.first<Member>();
     if (!me) return Response.json({ error: "not_a_member" }, { status: 403 });
 
     let path: string[];
@@ -90,6 +90,19 @@ export default {
     return missing();
   },
 };
+
+/**
+ * Looks up who Access let in: a person by their address, or the admin's
+ * computer by its service token. The two fields of a token are documented for
+ * Access's own get-identity, which getIdentity() is said to match; no real
+ * account has confirmed it yet. Without them a token is turned away.
+ */
+function memberOf(db: D1Database, identity: CloudflareAccessIdentity | undefined): D1PreparedStatement | undefined {
+  const token = identity?.service_token_status === true;
+  const name = token ? identity.service_token_id : identity?.email;
+  if (typeof name !== "string" || !name) return undefined;
+  return db.prepare(`SELECT id, name, manages FROM members WHERE ${token ? "token_id" : "email"} = ?`).bind(name);
+}
 
 async function body<T>(request: Request, schema: z.ZodType<T>, then: (value: T) => Promise<Response>): Promise<Response> {
   // A page elsewhere can post plain text with the member's cookie, but not JSON.

@@ -4,7 +4,11 @@ CREATE TABLE members (
   email TEXT NOT NULL UNIQUE COLLATE NOCASE,
   name TEXT NOT NULL,
   parent_id TEXT REFERENCES members(id),
-  manages INTEGER NOT NULL DEFAULT 0 CHECK (manages IN (0, 1)) -- may add members below
+  manages INTEGER NOT NULL DEFAULT 0 CHECK (manages IN (0, 1)), -- may add members below
+  -- The Client ID of the Access service token that the admin's computer signs in
+  -- with while nobody is at it. Its secret stays on that computer. Such a token
+  -- does not run out, so only the owner has one.
+  token_id TEXT UNIQUE CHECK (token_id IS NULL OR parent_id IS NULL)
 );
 CREATE UNIQUE INDEX one_owner ON members (parent_id IS NULL) WHERE parent_id IS NULL;
 CREATE INDEX members_by_parent ON members (parent_id);
