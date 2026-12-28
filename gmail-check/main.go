@@ -169,7 +169,8 @@ func (t *tool) signIn(ctx context.Context, path string) error {
 	}
 
 	box := mailbox{Email: email, Signed: t.now()}
-	// Google adds this when a sign-in has an end, as in Testing.
+	// Google adds this to a sign-in with an end. That it does so in Testing is
+	// not in its documentation, so nothing follows from its absence.
 	if seconds, ok := token.Extra("refresh_token_expires_in").(float64); ok && seconds > 0 {
 		ends := box.Signed.Add(time.Duration(seconds) * time.Second)
 		box.Ends = &ends
@@ -178,11 +179,15 @@ func (t *tool) signIn(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	boxes = slices.DeleteFunc(boxes, func(b mailbox) bool { return b.Email == email })
-	if err := t.save(append(boxes, box)); err != nil {
+	others := slices.DeleteFunc(slices.Clone(boxes), func(b mailbox) bool { return b.Email == email })
+	again := len(others) < len(boxes)
+	if err := t.save(append(others, box)); err != nil {
 		return err
 	}
 	fmt.Fprintf(t.out, "已授權 %s\n", email)
+	if again {
+		fmt.Fprintln(t.out, "這個信箱先前已授權過，7 天從現在重新計算。要測另一個信箱的話，請再執行一次，並在 Google 的畫面選那個信箱。")
+	}
 	return t.checkAll(ctx)
 }
 
@@ -219,8 +224,9 @@ func (t *tool) authorize(ctx context.Context, c client) (*oauth2.Token, error) {
 		server.Shutdown(ctx)
 	}()
 
-	// prompt=consent has Google give a new long-lived token each time.
-	page := config.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.S256ChallengeOption(verifier), oauth2.SetAuthURLParam("prompt", "consent"))
+	// consent has Google give a new long-lived token each time, and select_account
+	// ask which mailbox, or it would take the one signed in for the first again.
+	page := config.AuthCodeURL(state, oauth2.AccessTypeOffline, oauth2.S256ChallengeOption(verifier), oauth2.SetAuthURLParam("prompt", "consent select_account"))
 	fmt.Fprintf(t.out, "請在瀏覽器選擇信箱並同意授權。沒有自動打開的話，請在這台電腦打開：\n%s\n", page)
 	if err := t.open(page); err != nil {
 		fmt.Fprintln(t.out, "無法自動打開瀏覽器：", err)
@@ -282,7 +288,7 @@ func (t *tool) report(box mailbox, c check) {
 	case c.Result == unknown:
 		fmt.Fprintf(t.out, "  這次沒測成，請稍後重試：%s\n", c.Error)
 	case box.Ends != nil:
-		fmt.Fprintf(t.out, "  目前可用，但 Google 說這次授權到 %s 為止。\n  請把 Google Cloud 專案的發布狀態改成 In production，再重新執行 sign-in。\n", box.Ends.Local().Format("2006-01-02 15:04"))
+		fmt.Fprintf(t.out, "  目前可用，但 Google 說這次授權到 %s 為止。\n  可能是 Google Cloud 專案還在 Testing，或授權時選了有期限的存取。\n  請把發布狀態改成 In production，再重新執行 sign-in，不要選期限。\n", box.Ends.Local().Format("2006-01-02 15:04"))
 	case age > testingEnds:
 		fmt.Fprintln(t.out, "  通過：超過 7 天仍能更新授權並建立草稿。")
 	default:

@@ -58,7 +58,7 @@ func (g *google) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	switch path := r.Method + " " + r.URL.Path; path {
 	case "GET /auth":
-		if r.Form.Get("code_challenge_method") != "S256" || r.Form.Get("access_type") != "offline" || r.Form.Get("scope") != strings.Join(scopes, " ") {
+		if r.Form.Get("code_challenge_method") != "S256" || r.Form.Get("access_type") != "offline" || r.Form.Get("prompt") != "consent select_account" || r.Form.Get("scope") != strings.Join(scopes, " ") {
 			g.t.Errorf("asks for %v", r.Form)
 		}
 		g.challenge = r.Form.Get("code_challenge")
@@ -170,12 +170,14 @@ func TestSignInThatLasts(t *testing.T) {
 	b := start(t)
 	b.says("還沒有授權任何信箱", true)
 	b.says("請在 2027-01-04", false, "sign-in", b.file)
+	b.clock = b.clock.Add(time.Hour)
+	b.says("7 天從現在重新計算", false, "sign-in", b.file)
 	b.clock = b.clock.Add(testingEnds)
 	b.says("目前可用", false)
 	b.clock = b.clock.Add(time.Hour)
 	b.says("通過：超過 7 天", false)
-	if b.google.renewed != 3 || b.google.made != 3 || len(b.google.drafts) != 0 {
-		t.Fatalf("renewed %d times, made %d drafts and left %v; want 3, 3 and none", b.google.renewed, b.google.made, b.google.drafts)
+	if b.google.renewed != 4 || b.google.made != 4 || len(b.google.drafts) != 0 {
+		t.Fatalf("renewed %d times, made %d drafts and left %v; want 4, 4 and none", b.google.renewed, b.google.made, b.google.drafts)
 	}
 	record, err := os.ReadFile(b.record)
 	if err != nil || strings.Contains(string(record), "long-lived") || strings.Contains(string(record), "client-secret") {
