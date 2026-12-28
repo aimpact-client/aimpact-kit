@@ -210,6 +210,7 @@ async function addMember(db: D1Database, me: Member, member: z.infer<typeof NewM
  * them, and a shorter way to the owner must not open them again.
  */
 async function removeMember(db: D1Database, me: Member, id: string): Promise<Response> {
+  if (!me.manages) return missing();
   const mine = "EXISTS (SELECT 1 FROM below WHERE member_id = ?1 AND id = ?2)";
   const run = (sql: string) => db.prepare(`${sql} AND ${mine}`).bind(me.id, id);
   const results = await db.batch([
