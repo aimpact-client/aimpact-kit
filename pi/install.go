@@ -30,7 +30,7 @@ type Installer struct {
 	Dir string
 	// Check must accept a new version before it replaces the current one. New
 	// releases reach users without passing through us, so this is where the
-	// app makes sure that Pi still behaves; see models.Runtime.CheckPi.
+	// app makes sure that Pi still behaves; see models.CheckPi.
 	Check func(ctx context.Context, executable string) error
 
 	releases string // replaced in tests

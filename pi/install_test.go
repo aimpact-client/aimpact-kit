@@ -186,16 +186,7 @@ func TestOfficialRelease(t *testing.T) {
 	if os.Getenv("KIT_PI_DOWNLOAD") == "" {
 		t.Skip("set KIT_PI_DOWNLOAD to install the official release")
 	}
-	sidecar := os.Getenv("KIT_MODELS_BIN")
-	if sidecar == "" {
-		sidecar = "../sidecar/target/debug/kit-models"
-	}
-	r, err := models.Start(sidecar)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer r.Close()
-	i, err := New(t.TempDir(), r.CheckPi)
+	i, err := New(t.TempDir(), models.CheckPi)
 	if err != nil {
 		t.Fatal(err)
 	}
