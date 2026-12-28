@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -244,6 +245,29 @@ func TestSharedDraft(t *testing.T) {
 		return now.Replies[1].Draft == "桌面寫的"
 	})
 
+	// The customer writes again while the owner types.
+	app.Clear("id:draft")
+	app.Type("id:draft", "桌面")
+	box.change(func(threads []mail.Thread) {
+		for i, t := range threads {
+			if t.ID == "size" {
+				threads[i].Need = "還是想換大一號"
+				threads[i].Messages = append(slices.Clone(t.Messages), mail.Message{From: "林小姐", Sent: time.Now().Unix(), Body: "請問有看到嗎？"})
+			}
+		}
+	})
+	app.WaitFor("id:messages >> text:請問有看到嗎？", 8*time.Second)
+	app.Find("text:請問外套可以換尺寸嗎？")
+	if !app.Find("id:draft").Focused {
+		t.Fatal("another message took the cursor away")
+	}
+	app.Type("id:draft", "寫的")
+	draft("桌面寫的")
+	app.WaitUntil(5*time.Second, func() bool {
+		now, _ := box.Thread(t.Context(), "size")
+		return now.Replies[1].Draft == "桌面寫的"
+	})
+
 	elsewhere("手機又寫")
 	app.Clear("id:draft")
 	app.Type("id:draft", "桌面又寫")
@@ -266,7 +290,7 @@ func TestSharedDraft(t *testing.T) {
 	box.change(func(threads []mail.Thread) {
 		for i := range threads {
 			if threads[i].ID == "size" {
-				threads[i].Drafted, threads[i].Need = true, "已處理"
+				threads[i].State, threads[i].Need = mail.Queued, "已處理"
 			}
 		}
 	})

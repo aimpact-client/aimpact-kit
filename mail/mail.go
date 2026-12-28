@@ -16,24 +16,46 @@ import (
 )
 
 // Thread is a customer's conversation with what the AI made of it. A list
-// leaves out ReplyTo, Body, Chosen and Replies.
+// leaves out ReplyTo, Messages, Chosen and Replies.
 type Thread struct {
-	ID       string  `json:"id"`
-	From     string  `json:"sender"`
-	ReplyTo  string  `json:"reply_to"` // where a reply goes, which may differ from the sender
-	Subject  string  `json:"subject"`
-	Intent   string  `json:"intent"`
-	Need     string  `json:"need"` // the request in a few words
-	Mood     Mood    `json:"mood"`
-	Received int64   `json:"received_at"` // in Unix seconds
-	Body     string  `json:"body"`
-	Drafted  bool    `json:"drafted"` // a draft waits in Gmail
-	Chosen   *int    `json:"chosen"`  // the reply somebody last worked on
-	Replies  []Reply `json:"replies"` // none when the AI is not sure
+	ID       string    `json:"id"`
+	From     string    `json:"sender"`   // of the customer's last message
+	ReplyTo  string    `json:"reply_to"` // where a reply goes, which may differ from the sender
+	Subject  string    `json:"subject"`
+	Intent   string    `json:"intent"`
+	Need     string    `json:"need"` // the request in a few words
+	Mood     Mood      `json:"mood"`
+	Received int64     `json:"received_at"` // the first message without an answer, or else the last, in Unix seconds
+	State    State     `json:"state"`
+	Messages []Message `json:"messages"` // oldest first
+	Chosen   *int      `json:"chosen"`   // the reply somebody last worked on
+	Replies  []Reply   `json:"replies"`  // none when the AI is not sure
 }
 
-// Age is how long the thread has waited.
+// Age is how long the customer has waited.
 func (t Thread) Age(now time.Time) time.Duration { return now.Sub(time.Unix(t.Received, 0)) }
+
+// Message is one mail of a conversation.
+type Message struct {
+	From     string `json:"sender"`
+	FromShop bool   `json:"from_shop"`
+	Body     string `json:"body"`
+	Sent     int64  `json:"sent_at"` // in Unix seconds
+}
+
+// Age is how long ago the message was sent.
+func (m Message) Age(now time.Time) time.Duration { return now.Sub(time.Unix(m.Sent, 0)) }
+
+// State is how far the answer to a customer is. Drafts change only while it is Open.
+type State string
+
+const (
+	Open     State = "open"
+	Queued   State = "queued"   // confirmed, and on its way to Gmail
+	Drafted  State = "drafted"  // waits in Gmail for the owner to send it
+	Answered State = "answered" // sent
+	Closed   State = "closed"
+)
 
 // Reply is a direction the owner can take, and the answer written for it.
 type Reply struct {
@@ -54,8 +76,8 @@ const (
 // ErrNotFound is for a thread that is gone, or that is not for this person.
 var ErrNotFound = errors.New("mail: no such thread")
 
-// Conflict means that somebody saved a newer draft, or that one waits in Gmail
-// by now. Nothing was changed.
+// Conflict means that somebody saved a newer draft, or that the thread is no
+// longer Open. Nothing was changed.
 type Conflict struct{ Thread Thread } // as it is now
 
 func (*Conflict) Error() string { return "mail: the draft was changed elsewhere" }
@@ -98,9 +120,9 @@ func (h *Hub) Thread(ctx context.Context, id string) (Thread, error) {
 	return t, decode(response, &t)
 }
 
-// Save replaces the draft of a reply, if version is still its latest and no
-// draft waits in Gmail, and returns the thread after it. Otherwise the error
-// is a *Conflict.
+// Save replaces the draft of a reply, if version is still its latest and the
+// thread is Open, and returns the thread after it. Otherwise the error is a
+// *Conflict.
 func (h *Hub) Save(ctx context.Context, id string, reply int, text string, version int) (Thread, error) {
 	var t Thread
 	body, err := json.Marshal(map[string]any{"text": text, "version": version})

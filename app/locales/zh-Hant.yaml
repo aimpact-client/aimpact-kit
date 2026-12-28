@@ -49,11 +49,17 @@ mailOffline: 連不上公司的資料，會自動重試
 mailOfflineShown: 目前離線，顯示的是先前的內容。
 mailUnsaved: 還沒儲存，會自動重試。
 mailConflict: 這份草稿剛才在別處改過，你的內容還沒儲存。對方的版本：
-mailLeftover: 這封信的草稿已存到 Gmail，你剛才輸入的內容沒有存進去。
+mailLeftover: 這封信剛才已經處理，你輸入的內容沒有存進去。
 mailLeftoverDrop: 捨棄我的內容
 mailConflictTheirs: 用對方的版本
 mailConflictMine: 保留我的
 mailSaved: 草稿已存在 Gmail，請到 Gmail 檢查後送出。
+stateQueued: 等待寫入 Gmail
+stateQueuedNote: 回覆已確認，等老闆的電腦寫入 Gmail 草稿。
+stateAnswered: 已回覆
+stateAnsweredNote: 已經回覆客戶。客戶再來信時，會重新打開。
+stateClosed: 已結案
+stateClosedNote: 這封信已結案。客戶再來信時，會重新打開。
 moodCalm: 平和
 moodUrgent: 著急
 moodUpset: 不滿

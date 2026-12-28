@@ -16,7 +16,7 @@ func TestHub(t *testing.T) {
 			return
 		}
 		w.Header().Set("ETag", `"1"`)
-		io.WriteString(w, `{"threads":[{"id":"a","sender":"Lin","mood":"upset","received_at":60,"drafted":true}]}`)
+		io.WriteString(w, `{"threads":[{"id":"a","sender":"Lin","mood":"upset","received_at":60,"state":"drafted"}]}`)
 	})
 	mux.HandleFunc("PUT /threads/a/replies/1", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusConflict)
@@ -29,7 +29,7 @@ func TestHub(t *testing.T) {
 	hub := &Hub{Base: server.URL + "/", HTTP: server.Client()}
 
 	list, changed, err := hub.List(t.Context())
-	if err != nil || !changed || len(list) != 1 || list[0].From != "Lin" || list[0].Mood != Upset || !list[0].Drafted {
+	if err != nil || !changed || len(list) != 1 || list[0].From != "Lin" || list[0].Mood != Upset || list[0].State != Drafted {
 		t.Fatalf("the first list is %+v, %v, %v", list, changed, err)
 	}
 	if _, changed, err := hub.List(t.Context()); changed || err != nil {

@@ -27,6 +27,31 @@ func moodBadge(cx *core.Scope, m mail.Mood) core.Node {
 	return ui.Badge{Text: locales.MoodCalm(cx)}
 }
 
+func stateBadge(cx *core.Scope, s mail.State) core.Node {
+	switch s {
+	case mail.Queued:
+		return ui.Badge{Variant: ui.BadgeAccent, Text: locales.StateQueued(cx)}
+	case mail.Drafted:
+		return ui.Badge{Variant: ui.BadgeSuccess, Text: locales.TodayDrafted(cx)}
+	case mail.Answered:
+		return ui.Badge{Variant: ui.BadgeSuccess, Text: locales.StateAnswered(cx)}
+	}
+	return ui.Badge{Text: locales.StateClosed(cx)}
+}
+
+// stateNote says what comes next for a thread that is not open.
+func stateNote(cx *core.Scope, s mail.State) string {
+	switch s {
+	case mail.Queued:
+		return locales.StateQueuedNote(cx)
+	case mail.Drafted:
+		return locales.MailSaved(cx)
+	case mail.Answered:
+		return locales.StateAnsweredNote(cx)
+	}
+	return locales.StateClosedNote(cx)
+}
+
 // filter picks threads by what they need from the owner.
 type filter string
 
@@ -54,11 +79,11 @@ func (f filter) name(cx *core.Scope) string {
 func (f filter) has(t mail.Thread, now time.Time) bool {
 	switch f {
 	case filterWaiting:
-		return !t.Drafted
+		return t.State == mail.Open
 	case filterDrafted:
-		return t.Drafted
+		return t.State == mail.Drafted
 	case filterOverdue:
-		return !t.Drafted && t.Age(now) > 24*time.Hour
+		return t.State == mail.Open && t.Age(now) > 24*time.Hour
 	}
 	return true
 }
@@ -69,7 +94,7 @@ type mailbox interface {
 	List(ctx context.Context) (threads []mail.Thread, changed bool, err error)
 	Thread(ctx context.Context, id string) (mail.Thread, error)
 	// Save fails with a *mail.Conflict when version is not the draft's latest,
-	// or when a draft waits in Gmail.
+	// or when the thread is no longer open.
 	Save(ctx context.Context, id string, reply int, text string, version int) (mail.Thread, error)
 }
 
@@ -430,13 +455,14 @@ func (d *desk) view(cx *core.Scope, copied func()) core.Node {
 // sameSummary is whether the list says the same about a and b.
 func sameSummary(a, b mail.Thread) bool {
 	return a.ID == b.ID && a.From == b.From && a.Subject == b.Subject && a.Intent == b.Intent && a.Need == b.Need &&
-		a.Mood == b.Mood && a.Received == b.Received && a.Drafted == b.Drafted
+		a.Mood == b.Mood && a.Received == b.Received && a.State == b.State
 }
 
-// sameShape is whether the detail of a can stay for b. Drafts and the chosen
-// reply change within it, so that a save does not take the owner's cursor away.
+// sameShape is whether the detail of a can stay for b. All the rest changes
+// within it, so that neither a save nor another message takes the owner's
+// cursor away.
 func sameShape(a, b mail.Thread) bool {
-	return sameSummary(a, b) && a.Body == b.Body && a.ReplyTo == b.ReplyTo &&
+	return a.ID == b.ID && a.State == b.State &&
 		slices.EqualFunc(a.Replies, b.Replies, func(a, b mail.Reply) bool { return a.Direction == b.Direction })
 }
 
@@ -457,8 +483,8 @@ func (r threadRow) Render(cx *core.Scope) core.Node {
 		core.Dynamic(func(cx *core.Scope) core.Node {
 			t := r.item()
 			badges := []core.Node{ui.Badge{Variant: ui.BadgeAccent, Text: t.Intent}, moodBadge(cx, t.Mood)}
-			if t.Drafted {
-				badges = append(badges, ui.Badge{Variant: ui.BadgeSuccess, Text: locales.TodayDrafted(cx)})
+			if t.State != mail.Open && t.ID != "" {
+				badges = append(badges, stateBadge(cx, t.State))
 			}
 			return core.View{Style: core.Style{Direction: core.Row, Gap: 6}, Children: badges}
 		}),
@@ -469,18 +495,29 @@ func (r threadRow) Render(cx *core.Scope) core.Node {
 // the reply to check.
 func (d *desk) detail(cx *core.Scope, t mail.Thread, copied func()) core.Node {
 	colors := ui.ColorsOf(cx)
-	picked := core.NewMemo(cx, func() int { return d.chosen(d.full.Get()[t.ID]) })
-	chosen := picked.Get
+	now := func() mail.Thread { return d.full.Get()[t.ID] }
+	chosen := core.NewMemo(cx, func() int { return d.chosen(now()) }).Get
+	summary := core.NewMemoFunc(cx, now, sameSummary)
+	messages := core.NewMemoFunc(cx, func() []mail.Message { return now().Messages }, slices.Equal)
 	children := []core.Node{
 		core.View{Style: core.Style{Gap: 6}, Children: []core.Node{
-			core.Text{TestID: "subject", Content: t.Subject, Role: core.RoleHeader, Style: ui.TypeHeading},
-			row(ui.Text(t.From, 13, ui.Medium, colors.Text), ui.Badge{Variant: ui.BadgeAccent, Text: t.Intent}, moodBadge(cx, t.Mood)),
+			core.Text{TestID: "subject", ContentFunc: func() string { return summary.Get().Subject }, Role: core.RoleHeader, Style: ui.TypeHeading},
+			core.Dynamic(func(cx *core.Scope) core.Node {
+				t := summary.Get()
+				return row(ui.Text(t.From, 13, ui.Medium, colors.Text), ui.Badge{Variant: ui.BadgeAccent, Text: t.Intent}, moodBadge(cx, t.Mood))
+			}),
 		}},
-		card(cx, core.Text{Content: t.Body, Selectable: core.SelectableOn, Style: core.Style{FontSize: 14, LineHeight: 22}}),
+		core.Dynamic(func(cx *core.Scope) core.Node {
+			var all []core.Node
+			for _, m := range messages.Get() {
+				all = append(all, message(cx, m, d.app.Now))
+			}
+			return core.View{TestID: "messages", Style: core.Style{Gap: 12}, Children: all}
+		}),
 	}
 	switch {
-	case t.Drafted:
-		children = append(children, note(cx, lucide.CircleCheck, colors.Up, locales.MailSaved(cx)),
+	case t.State != mail.Open:
+		children = append(children, note(cx, lucide.CircleCheck, colors.Up, stateNote(cx, t.State)),
 			core.Dynamic(func(cx *core.Scope) core.Node {
 				if i := d.unsaved(t.ID); i >= 0 {
 					return d.leftover(cx, draftKey{t.ID, i}, copied)
@@ -534,7 +571,7 @@ func (d *desk) draft(cx *core.Scope, t mail.Thread, i int, copied func()) core.N
 		core.Show{When: func() bool { return d.edits.Get()[key].failed }, Then: func(cx *core.Scope) core.Node {
 			return note(cx, lucide.CloudOff, colors.Warn, locales.MailUnsaved(cx))
 		}},
-		ui.Text(locales.MailReplyTo(cx, t.ReplyTo), 12, ui.Regular, colors.Muted),
+		ui.Textf(func() string { return locales.MailReplyTo(cx, d.full.Get()[t.ID].ReplyTo) }, 12, ui.Regular, colors.Muted),
 		row(
 			// Nothing writes to Gmail yet.
 			ui.Button{TestID: "save-draft", Text: locales.MailSave(cx), Disabled: func() bool { return true }},
@@ -547,7 +584,20 @@ func (d *desk) draft(cx *core.Scope, t mail.Thread, i int, copied func()) core.N
 	}}
 }
 
-// leftover is what the owner typed when somebody put a draft in Gmail first.
+// message is one mail of a conversation. The shop's own stand a little aside.
+func message(cx *core.Scope, m mail.Message, now func() time.Time) core.Node {
+	colors := ui.ColorsOf(cx)
+	style := core.Style{Gap: 4}
+	if m.FromShop {
+		style.Margin = core.Edges{Left: 32}
+	}
+	return core.View{Style: style, Children: []core.Node{
+		ui.Textf(func() string { return m.From + "・" + ago(cx, m.Age(now())) }, 12, ui.Regular, colors.Muted),
+		card(cx, core.Text{Content: m.Body, Selectable: core.SelectableOn, Style: core.Style{FontSize: 14, LineHeight: 22}}),
+	}}
+}
+
+// leftover is what the owner typed when somebody confirmed an answer first.
 // There is nothing left to save it to, but it is theirs to copy.
 func (d *desk) leftover(cx *core.Scope, key draftKey, copied func()) core.Node {
 	text := func() string { return d.text(key) }

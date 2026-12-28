@@ -116,13 +116,14 @@ async function listThreads(db: D1Database, me: Member, known: string | null): Pr
   const { results } = await db
     .prepare(
       `${readable}
-       SELECT t.id, t.queue_id AS queue, t.sender, t.subject, t.intent, t.need, t.mood, t.received_at, t.drafted
-       FROM readable r JOIN threads t ON t.queue_id = r.id
-       ORDER BY t.received_at DESC LIMIT 500`,
+       SELECT c.id, c.queue_id AS queue, c.sender, c.subject, c.intent, c.need, c.mood, c.received_at, c.state
+       FROM readable r JOIN conversations c ON c.queue_id = r.id
+       WHERE c.closed_at IS NULL
+       ORDER BY c.last_at DESC LIMIT 500`,
     )
     .bind(me.id)
     .all();
-  return Response.json({ threads: results.map((t) => ({ ...t, drafted: t.drafted === 1 })) }, { headers });
+  return Response.json({ threads: results }, { headers });
 }
 
 /** The statements that read a thread, to run in one batch and give to `asThread`. */
@@ -131,17 +132,24 @@ function selectThread(db: D1Database, me: Member, id: string): D1PreparedStateme
     db
       .prepare(
         `${readable}
-         SELECT t.id, t.queue_id AS queue, t.sender, t.reply_to, t.subject, t.intent, t.need, t.mood, t.body, t.received_at, t.drafted, t.chosen
-         FROM threads t JOIN readable r ON r.id = t.queue_id WHERE t.id = ?2`,
+         SELECT c.id, c.queue_id AS queue, c.sender, c.reply_to, c.subject, c.intent, c.need, c.mood, c.received_at, c.state, c.chosen
+         FROM conversations c JOIN readable r ON r.id = c.queue_id WHERE c.id = ?2`,
       )
       .bind(me.id, id),
     db.prepare("SELECT direction, draft, version FROM replies WHERE thread_id = ? ORDER BY n").bind(id),
+    db.prepare("SELECT from_name AS sender, from_shop, body, sent_at FROM messages WHERE thread_id = ? ORDER BY sent_at, id").bind(id),
   ];
 }
 
-function asThread([threads, replies]: D1Result[]) {
-  const thread = threads!.results[0] as Record<string, unknown> | undefined;
-  return thread && { ...thread, drafted: thread.drafted === 1, replies: replies!.results };
+function asThread([threads, replies, messages]: D1Result<Record<string, unknown>>[]) {
+  const thread = threads!.results[0];
+  return (
+    thread && {
+      ...thread,
+      messages: messages!.results.map(({ from_shop, ...message }) => ({ ...message, from_shop: from_shop === 1 })),
+      replies: replies!.results,
+    }
+  );
 }
 
 async function getThread(db: D1Database, me: Member, id: string): Promise<Response> {
@@ -150,19 +158,20 @@ async function getThread(db: D1Database, me: Member, id: string): Promise<Respon
 }
 
 /**
- * Saves a draft written over the version it names, and never over a newer one.
+ * Saves a draft written over the version it names, and never over a newer one
+ * or once an answer is confirmed.
  * The thread is read back in the same transaction: with somebody else's later
  * save in the answer, the client would take that version for its own and write
  * over it.
  */
 async function saveDraft(db: D1Database, me: Member, id: string, n: number, draft: z.infer<typeof Draft>): Promise<Response> {
-  const [saved, , , ...read] = await db.batch([
+  const [saved, , , ...read] = await db.batch<Record<string, unknown>>([
     db
       .prepare(
         `${readable}
          UPDATE replies SET draft = ?4, version = version + 1
          WHERE thread_id = ?2 AND n = ?3 AND version = ?5
-           AND EXISTS (SELECT 1 FROM threads t JOIN readable r ON r.id = t.queue_id WHERE t.id = ?2 AND t.drafted = 0)`,
+           AND EXISTS (SELECT 1 FROM conversations c JOIN readable r ON r.id = c.queue_id WHERE c.id = ?2 AND c.state = 'open')`,
       )
       .bind(me.id, id, n, draft.text, draft.version),
     db.prepare("INSERT INTO log (member_id, action, target) SELECT ?, 'draft', ? WHERE changes() = 1").bind(me.id, `${id} ${n}`),

@@ -24,9 +24,12 @@
   .row { display: flex; align-items: baseline; gap: 8px; }
   .row > :first-child { flex: 1; min-width: 0; font-weight: 600; }
   .tags { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; color: var(--muted); }
-  .urgent { color: var(--warn); } .upset { color: var(--bad); } .drafted { color: var(--good); }
+  .urgent { color: var(--warn); } .upset { color: var(--bad); } .drafted, .answered { color: var(--good); } .queued { color: var(--accent); }
   .small { font-size: 13px; color: var(--muted); }
   .mail { white-space: pre-wrap; overflow-wrap: anywhere; padding: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+  .messages { display: grid; gap: 12px; }
+  .messages .ours { margin-left: 32px; }
+  .messages .ours .mail { background: none; }
   .directions { display: flex; flex-wrap: wrap; gap: 8px; }
   .directions button { padding: 0 16px; border: 1px solid var(--line); border-radius: 22px; background: var(--card); }
   .directions button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
@@ -46,7 +49,7 @@
   <div id="list"></div>
   <div id="detail" hidden>
     <div><p id="from"></p><p id="tags" class="tags"></p></div>
-    <p id="mail" class="mail"></p>
+    <div id="messages" class="messages"></div>
     <p id="note" class="small" hidden></p>
     <div id="answer" hidden>
       <p class="small" id="pick">選一個回覆方向，就會顯示草稿。</p>
@@ -67,6 +70,13 @@
 <script nonce="NONCE">
   const $ = (id) => document.getElementById(id);
   const moods = { calm: "平和", urgent: "著急", upset: "不滿" };
+  // Each state but "open", in a word and in a line that says what comes next.
+  const states = {
+    queued: ["等待寫入 Gmail", "回覆已確認，等老闆的電腦寫入 Gmail 草稿。"],
+    drafted: ["已存到 Gmail", "草稿已存在 Gmail，請到 Gmail 檢查後送出。"],
+    answered: ["已回覆", "已經回覆客戶。客戶再來信時，會重新打開。"],
+    closed: ["已結案", "這封信已結案。客戶再來信時，會重新打開。"],
+  };
   let threads = null, tag = null; // no threads until the hub answered
   let open = null; // the thread on screen, as the hub has it
   let n = null; // the reply being worked on
@@ -85,7 +95,7 @@
   }
   function tags(thread) {
     const out = [make("span", "", thread.intent), make("span", thread.mood, moods[thread.mood])];
-    if (thread.drafted) out.push(make("span", "drafted", "已存到 Gmail"));
+    if (states[thread.state]) out.push(make("span", thread.state, states[thread.state][0]));
     return out;
   }
   async function ask(path, options = {}) {
@@ -114,10 +124,15 @@
     $("title").textContent = open.subject;
     $("from").textContent = open.sender;
     $("tags").replaceChildren(...tags(open));
-    $("mail").textContent = open.body;
-    const answers = !open.drafted && open.replies.length > 0;
+    $("messages").replaceChildren(...open.messages.map((message) => {
+      const node = make("div", message.from_shop ? "ours" : "");
+      node.append(make("p", "small", message.sender + "・" + ago(message.sent_at)), make("p", "mail", message.body));
+      return node;
+    }));
+    if (n !== null && n >= open.replies.length) n = null;
+    const answers = open.state === "open" && open.replies.length > 0;
     $("note").hidden = answers;
-    $("note").textContent = open.drafted ? "草稿已存在 Gmail，請到 Gmail 檢查後送出。" : "AI 沒有把握回答這封信，請自行回覆。";
+    $("note").textContent = states[open.state]?.[1] ?? "AI 沒有把握回答這封信，請自行回覆。";
     $("answer").hidden = !answers;
     $("pick").hidden = n !== null;
     $("directions").replaceChildren(...open.replies.map((reply, i) => {
@@ -130,12 +145,12 @@
     $("editor").hidden = !answers || n === null;
     $("to").textContent = "回覆會寄到 " + open.reply_to;
     if (n !== null && !dirty && $("draft").value !== open.replies[n].draft) $("draft").value = open.replies[n].draft;
-    // With the draft in Gmail there is nothing left to save to. What was typed stays to copy.
-    const late = !!theirs?.drafted;
+    // Once an answer is confirmed there is nothing left to save to. What was typed stays to copy.
+    const late = !!theirs && theirs.state !== "open";
     $("conflict").hidden = !theirs;
-    $("why").textContent = late ? "這封信的草稿已存到 Gmail，你剛才輸入的內容沒有存進去。需要的話請先複製。" : "這份草稿剛才在別處改過，你的內容還沒儲存。對方的版本：";
+    $("why").textContent = late ? "這封信剛才已經處理，你輸入的內容沒有存進去。需要的話請先複製。" : "這份草稿剛才在別處改過，你的內容還沒儲存。對方的版本：";
     $("theirs").textContent = late ? "捨棄我的內容" : "用對方的版本";
-    $("other").textContent = theirs ? theirs.replies[n].draft : "";
+    $("other").textContent = theirs?.replies[n]?.draft ?? "";
     $("other").hidden = $("mine").hidden = late;
     $("draft").readOnly = late;
   }
