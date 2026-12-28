@@ -296,6 +296,39 @@ func TestSharedDraft(t *testing.T) {
 	})
 	app.WaitFor("id:leftover >> text:來不及存", 8*time.Second)
 	app.WaitFor("id:threads >> text:已處理", 8*time.Second)
+
+	// The customer writes again, which opens the thread. What was not saved is
+	// back in the editor, and is saved only once the owner says so.
+	box.change(func(threads []mail.Thread) {
+		for i, t := range threads {
+			if t.ID == "size" {
+				threads[i].State = mail.Open
+				threads[i].Messages = append(slices.Clone(t.Messages), mail.Message{From: "林小姐", Sent: time.Now().Unix(), Body: "還有一個問題"})
+			}
+		}
+	})
+	app.WaitFor("id:messages >> text:還有一個問題", 8*time.Second)
+	app.WaitFor("id:conflict", 2*time.Second)
+	draft("來不及存")
+	if now, _ := box.Thread(t.Context(), "size"); now.Replies[1].Draft != "桌面又寫" {
+		t.Fatalf("saved %q without asking", now.Replies[1].Draft)
+	}
+	app.Press("id:conflict-mine")
+	app.WaitUntil(5*time.Second, func() bool {
+		now, _ := box.Thread(t.Context(), "size")
+		return now.Replies[1].Draft == "來不及存"
+	})
+
+	app.Clear("id:draft")
+	app.Type("id:draft", "又來不及")
+	box.change(func(threads []mail.Thread) {
+		for i := range threads {
+			if threads[i].ID == "size" {
+				threads[i].State = mail.Queued
+			}
+		}
+	})
+	app.WaitFor("id:leftover >> text:又來不及", 8*time.Second)
 	app.Press("id:leftover-drop")
 	app.WaitForGone("id:leftover", 2*time.Second)
 }

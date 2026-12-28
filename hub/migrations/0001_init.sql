@@ -56,8 +56,9 @@ CREATE TABLE messages (
 CREATE INDEX messages_in_order ON messages (thread_id, sent_at, id);
 
 -- A confirmed answer on its way to Gmail. There is one for each customer's
--- message, named by it, so that trying again finds the same one. Until done_at
--- is set, the admin's computer still has to write it.
+-- message, named by it, so that trying again finds the same one. The admin's
+-- computer writes only those of conversations that are 'queued': one left behind
+-- by a later message answers what is no longer the question.
 CREATE TABLE gmail_drafts (
   message_id TEXT PRIMARY KEY REFERENCES messages(id), -- what it answers
   text TEXT NOT NULL, -- as somebody confirmed it
