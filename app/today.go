@@ -14,7 +14,7 @@ import (
 // opening those threads, then what is left to set up.
 func (s *state) today(cx *core.Scope) core.Node {
 	var children []core.Node
-	if s.desk.connected {
+	if s.desk.connected() {
 		card := func(f filter, icon func() *core.SVG, tint func(ui.Colors) core.Color) core.Node {
 			return statCard{filter: f, icon: icon, tint: tint, desk: s.desk, open: func() {
 				s.desk.filter.Set(f)
@@ -28,7 +28,7 @@ func (s *state) today(cx *core.Scope) core.Node {
 		}})
 	}
 	children = append(children, core.Show{
-		When: func() bool { return !s.ai.connected() || !s.desk.connected },
+		When: func() bool { return !s.ai.connected() || !s.desk.connected() },
 		Then: func(cx *core.Scope) core.Node {
 			return ui.FormSection{TestID: "setup", TitleFunc: func() string { return locales.TodaySetup(cx) }, Children: []core.Node{
 				ui.FormRow{Icon: lucide.Bot, Title: locales.SetupAI(cx), Detail: locales.SetupAIDetail(cx),

@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>客服</title>
+<link rel="manifest" href="/manifest.webmanifest" crossorigin="use-credentials">
+<link rel="apple-touch-icon" href="/icon.png">
+<style nonce="NONCE">
+  :root { --bg: #f5f5f4; --card: #fff; --text: #1c1917; --muted: #6b6661; --line: #e2dfdc; --accent: #1d5fd1; --on-accent: #fff; --warn: #9a5200; --bad: #b4231d; --good: #1f7a3f; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #161514; --card: #211f1e; --text: #f3f1ef; --muted: #a8a29d; --line: #383533; --accent: #7eaaf7; --on-accent: #10203c; --warn: #f0b35e; --bad: #ff8f87; --good: #7fd49b; } }
+  * { box-sizing: border-box; margin: 0; }
+  body { font: 16px/1.5 system-ui, sans-serif; background: var(--bg); color: var(--text); padding-bottom: env(safe-area-inset-bottom); }
+  [hidden] { display: none !important; }
+  header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 8px; min-height: 56px; padding: env(safe-area-inset-top) 16px 0; background: var(--bg); border-bottom: 1px solid var(--line); }
+  h1 { font-size: 18px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  button { font: inherit; color: inherit; background: none; border: 0; min-height: 44px; cursor: pointer; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #back { color: var(--accent); padding: 0 8px 0 0; }
+  #status { font-size: 13px; color: var(--muted); }
+  main { max-width: 720px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+  #list { display: grid; gap: 8px; }
+  .thread { text-align: left; width: 100%; padding: 12px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; display: grid; gap: 4px; }
+  .row { display: flex; align-items: baseline; gap: 8px; }
+  .row > :first-child { flex: 1; min-width: 0; font-weight: 600; }
+  .tags { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; color: var(--muted); }
+  .urgent { color: var(--warn); } .upset { color: var(--bad); } .drafted { color: var(--good); }
+  .small { font-size: 13px; color: var(--muted); }
+  .mail { white-space: pre-wrap; overflow-wrap: anywhere; padding: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
+  .directions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .directions button { padding: 0 16px; border: 1px solid var(--line); border-radius: 22px; background: var(--card); }
+  .directions button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  label { font-weight: 600; font-size: 14px; }
+  textarea { display: block; width: 100%; min-height: 220px; margin-top: 8px; padding: 12px; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 10px; resize: vertical; }
+  #conflict { padding: 12px 16px; border: 1px solid var(--warn); border-radius: 10px; }
+  #conflict button { color: var(--accent); font-weight: 600; margin-right: 16px; }
+  .empty { text-align: center; color: var(--muted); padding: 48px 16px; }
+  #detail { display: grid; gap: 16px; }
+</style>
+<header>
+  <button id="back" hidden>返回</button>
+  <h1 id="title">客服</h1>
+  <span id="status" role="status"></span>
+</header>
+<main>
+  <div id="list"></div>
+  <div id="detail" hidden>
+    <div><p id="from"></p><p id="tags" class="tags"></p></div>
+    <p id="mail" class="mail"></p>
+    <p id="note" class="small" hidden></p>
+    <div id="answer" hidden>
+      <p class="small" id="pick">選一個回覆方向，就會顯示草稿。</p>
+      <div id="directions" class="directions" role="group" aria-label="回覆方向"></div>
+    </div>
+    <div id="editor" hidden>
+      <label for="draft">回信草稿</label>
+      <textarea id="draft"></textarea>
+      <p class="small" id="to"></p>
+    </div>
+    <div id="conflict" role="alert" hidden>
+      <p id="why"></p>
+      <p id="other" class="mail"></p>
+      <button id="theirs"></button><button id="mine">保留我的</button>
+    </div>
+  </div>
+</main>
+<script nonce="NONCE">
+  const $ = (id) => document.getElementById(id);
+  const moods = { calm: "平和", urgent: "著急", upset: "不滿" };
+  let threads = null, tag = null; // no threads until the hub answered
+  let open = null; // the thread on screen, as the hub has it
+  let n = null; // the reply being worked on
+  let dirty = false, saving = null, timer = 0, theirs = null;
+
+  function make(name, className, text) {
+    const node = document.createElement(name);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  }
+  function ago(seconds) {
+    const minutes = Math.max(0, Math.floor((Date.now() / 1000 - seconds) / 60));
+    if (minutes < 60) return minutes + " 分鐘前";
+    return minutes < 1440 ? Math.floor(minutes / 60) + " 小時前" : Math.floor(minutes / 1440) + " 天前";
+  }
+  function tags(thread) {
+    const out = [make("span", "", thread.intent), make("span", thread.mood, moods[thread.mood])];
+    if (thread.drafted) out.push(make("span", "drafted", "已存到 Gmail"));
+    return out;
+  }
+  async function ask(path, options = {}) {
+    const response = await fetch(path, { redirect: "manual", cache: "no-store", ...options });
+    // Access answers an expired sign-in with a redirect to its own page.
+    if (response.type === "opaqueredirect" || response.status === 401) location.reload();
+    return response;
+  }
+
+  function showList() {
+    if (!threads) return $("list").replaceChildren(make("p", "empty", "正在載入…"));
+    $("list").replaceChildren(...threads.map((thread) => {
+      const row = make("div", "row");
+      row.append(make("span", "", thread.sender), make("span", "small", ago(thread.received_at)));
+      const line = make("div", "tags");
+      line.append(...tags(thread));
+      const button = make("button", "thread");
+      button.append(row, make("span", "", thread.need), line);
+      button.onclick = () => { location.hash = encodeURIComponent(thread.id); };
+      return button;
+    }));
+    if (!threads.length) $("list").append(make("p", "empty", "這裡沒有信件"));
+  }
+
+  function showThread() {
+    $("title").textContent = open.subject;
+    $("from").textContent = open.sender;
+    $("tags").replaceChildren(...tags(open));
+    $("mail").textContent = open.body;
+    const answers = !open.drafted && open.replies.length > 0;
+    $("note").hidden = answers;
+    $("note").textContent = open.drafted ? "草稿已存在 Gmail，請到 Gmail 檢查後送出。" : "AI 沒有把握回答這封信，請自行回覆。";
+    $("answer").hidden = !answers;
+    $("pick").hidden = n !== null;
+    $("directions").replaceChildren(...open.replies.map((reply, i) => {
+      const button = make("button", "", reply.direction);
+      button.setAttribute("aria-pressed", String(i === n));
+      // What is not saved yet belongs to the reply it was typed for.
+      button.onclick = async () => { await save(); if (!theirs && !dirty) { n = i; showThread(); } };
+      return button;
+    }));
+    $("editor").hidden = !answers || n === null;
+    $("to").textContent = "回覆會寄到 " + open.reply_to;
+    if (n !== null && !dirty && $("draft").value !== open.replies[n].draft) $("draft").value = open.replies[n].draft;
+    // With the draft in Gmail there is nothing left to save to. What was typed stays to copy.
+    const late = !!theirs?.drafted;
+    $("conflict").hidden = !theirs;
+    $("why").textContent = late ? "這封信的草稿已存到 Gmail，你剛才輸入的內容沒有存進去。需要的話請先複製。" : "這份草稿剛才在別處改過，你的內容還沒儲存。對方的版本：";
+    $("theirs").textContent = late ? "捨棄我的內容" : "用對方的版本";
+    $("other").textContent = theirs ? theirs.replies[n].draft : "";
+    $("other").hidden = $("mine").hidden = late;
+    $("draft").readOnly = late;
+  }
+
+  async function route() {
+    await save();
+    let id = "";
+    try { id = decodeURIComponent(location.hash.slice(1)); } catch { /* not an address of ours */ }
+    if (open && id === open.id) return;
+    if (dirty && !confirm("這份草稿還沒儲存，離開就會遺失。要離開嗎？")) {
+      history.replaceState(null, "", "#" + encodeURIComponent(open.id));
+      return;
+    }
+    let next = null;
+    if (id) {
+      try {
+        const response = await ask("/threads/" + encodeURIComponent(id));
+        if (response.ok) next = await response.json();
+      } catch { $("status").textContent = "離線，打不開這封信"; }
+      if (!next) history.replaceState(null, "", "#");
+    }
+    clearTimeout(timer);
+    open = next;
+    n = next && next.chosen;
+    theirs = null;
+    dirty = false;
+    $("back").hidden = $("detail").hidden = !open;
+    $("list").hidden = !!open;
+    if (open) showThread(); else { $("title").textContent = "客服"; showList(); }
+    scrollTo(0, 0);
+  }
+
+  function save() {
+    clearTimeout(timer);
+    if (saving) return saving.then(save);
+    if (!dirty || theirs) return Promise.resolve();
+    return (saving = send().finally(() => { saving = null; }));
+  }
+  async function send() {
+    const { id } = open, at = n, text = $("draft").value;
+    $("status").textContent = "正在儲存…";
+    try {
+      const response = await ask("/threads/" + encodeURIComponent(id) + "/replies/" + at, {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text, version: open.replies[at].version }),
+        keepalive: document.hidden && text.length < 20000, // browsers limit what may outlive a page to 64 KB
+      });
+      if (response.status === 409) { theirs = await response.json(); $("status").textContent = "還沒儲存"; }
+      else if (response.status === 404) { $("status").textContent = "還沒儲存，這封信已不開放給你"; return; }
+      else if (!response.ok) throw new Error(response.status);
+      else { open = await response.json(); dirty = $("draft").value !== text; $("status").textContent = "已儲存"; }
+    } catch {
+      $("status").textContent = "還沒儲存，稍後會再試";
+      timer = setTimeout(save, 5000);
+      return;
+    }
+    showThread();
+    if (dirty && !theirs) timer = setTimeout(save, 800);
+  }
+
+  // An answer that a save has overtaken holds an older draft.
+  const older = (thread) => thread.replies.some((reply, i) => reply.version < open.replies[i]?.version);
+
+  let polling = false;
+  async function poll() {
+    // While somebody writes, their next save says whether anything changed.
+    if (polling || dirty || saving || theirs || (document.hidden && threads)) return;
+    polling = true;
+    try {
+      const response = await ask("/threads", { headers: tag ? { "If-None-Match": tag } : {} });
+      if (!response.ok && response.status !== 304) throw new Error(response.status);
+      if (response.status === 200) {
+        let current = !open; // or else ask again next time
+        threads = (await response.json()).threads;
+        if (!open) showList();
+        else if (!dirty && !saving) {
+          const id = open.id, fresh = await ask("/threads/" + encodeURIComponent(id));
+          if (fresh.status === 404) location.hash = "";
+          else if (!fresh.ok) throw new Error(fresh.status);
+          else {
+            const thread = await fresh.json();
+            if (open && open.id === id && !dirty && !saving && !older(thread)) { open = thread; n ??= open.chosen; showThread(); current = true; }
+          }
+        }
+        if (current) tag = response.headers.get("ETag");
+      }
+      if ($("status").textContent.startsWith("離線")) $("status").textContent = "";
+    } catch { $("status").textContent = "離線，顯示的是先前的內容"; } finally { polling = false; }
+  }
+
+  $("back").onclick = () => { location.hash = ""; };
+  $("draft").oninput = () => { dirty = true; $("status").textContent = ""; clearTimeout(timer); timer = setTimeout(save, 800); };
+  $("theirs").onclick = () => { open = theirs; theirs = null; dirty = false; $("status").textContent = ""; showThread(); };
+  $("mine").onclick = () => { open = theirs; theirs = null; showThread(); save(); };
+  addEventListener("hashchange", route);
+  addEventListener("visibilitychange", () => { if (document.hidden) save(); else poll(); });
+  addEventListener("beforeunload", (event) => { if (dirty) event.preventDefault(); });
+  (async () => { await poll(); await route(); setInterval(poll, 5000); })();
+</script>
+</html>

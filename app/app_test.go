@@ -6,12 +6,14 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 
+	"github.com/aimpact-client/aimpact-kit/mail"
 	"github.com/aimpact-client/aimpact-kit/models"
 )
 
@@ -69,10 +71,19 @@ func (f *fakeAI) complete(c models.Connection, _ context.Context, _ models.Promp
 
 func startApp(t *testing.T, f *fakeAI, demo bool, opts ...nsgotest.Option) *nsgotest.App {
 	t.Helper()
+	t.Setenv("KIT_HUB", "")
 	opts = append([]nsgotest.Option{nsgotest.Size(1080, 720), nsgotest.Locale("zh-Hant-TW")}, opts...)
 	return nsgotest.StartApp(t, func(app *core.Scope) {
-		start(app, func() (*engine, error) { return f.engine(t.TempDir()), nil }, demo)
+		start(app, func() (*engine, error) { return f.engine(t.TempDir()), nil }, openMail(app, demo), demo)
 	}, opts...)
+}
+
+// startShared starts the app on mail that others work on as well.
+func startShared(t *testing.T, box mailbox) *nsgotest.App {
+	t.Helper()
+	return nsgotest.StartApp(t, func(app *core.Scope) {
+		start(app, func() (*engine, error) { return (&fakeAI{}).engine(t.TempDir()), nil }, box, false)
+	}, nsgotest.Size(1080, 720), nsgotest.Locale("zh-Hant-TW"))
 }
 
 // A shop owner without anything installed: the first download fails, the second
@@ -177,11 +188,12 @@ func TestAnswerMail(t *testing.T) {
 	app.Find("id:demo-notice")
 	app.Screenshot("today")
 	app.Press("id:stat-overdue")
-	app.Find("id:threads >> text:林小姐")
+	app.WaitFor("id:threads >> text:林小姐", 5*time.Second)
 	if app.Exists("id:threads >> text:陳先生") {
 		t.Fatal("mail from today shows as overdue")
 	}
 	app.Press("id:threads >> text:林小姐")
+	app.WaitFor("id:directions", 5*time.Second)
 	app.Press("id:directions >> text:同意退款")
 	if got := app.Find("id:draft").Text; !strings.Contains(got, "退貨退款") {
 		t.Fatalf("the draft is %q, want the refund's", got)
@@ -193,11 +205,161 @@ func TestAnswerMail(t *testing.T) {
 	app.Clear("id:draft")
 	app.Type("id:draft", "改過的回信")
 	app.Press("id:threads >> text:王先生")
-	app.Find("text:請自行回覆")
+	app.WaitFor("text:請自行回覆", 5*time.Second)
 	app.Press("id:threads >> text:林小姐")
+	app.WaitFor("id:copy-draft", 5*time.Second)
 	app.Press("id:copy-draft")
 	if got := app.Clipboard; got != "改過的回信" {
 		t.Fatalf("copied %q, want the owner's own words", got)
+	}
+}
+
+// Another device works on the same mail: its changes show here, and neither
+// side's words are lost when both write.
+func TestSharedDraft(t *testing.T) {
+	box := newDemoMail(time.Now())
+	app := startShared(t, box)
+	draft := func(want string) {
+		t.Helper()
+		app.WaitUntil(8*time.Second, func() bool { return app.Exists("id:draft") && app.Find("id:draft").Text == want })
+	}
+	elsewhere := func(text string) {
+		t.Helper()
+		now, _ := box.Thread(t.Context(), "size")
+		if _, err := box.Save(t.Context(), "size", 1, text, now.Replies[1].Version); err != nil {
+			t.Fatal(err)
+		}
+	}
+	app.Press("id:nav-service")
+	app.WaitFor("id:threads >> text:林小姐", 5*time.Second)
+	app.Press("id:threads >> text:林小姐")
+	app.WaitFor("id:directions", 5*time.Second)
+	elsewhere("手機寫的")
+	draft("手機寫的")
+
+	app.Clear("id:draft")
+	app.Type("id:draft", "桌面寫的")
+	app.WaitUntil(5*time.Second, func() bool {
+		now, _ := box.Thread(t.Context(), "size")
+		return now.Replies[1].Draft == "桌面寫的"
+	})
+
+	elsewhere("手機又寫")
+	app.Clear("id:draft")
+	app.Type("id:draft", "桌面又寫")
+	app.WaitFor("id:conflict", 5*time.Second)
+	app.Screenshot("draft-conflict")
+	if got := app.Find("id:conflict-text").Text; got != "手機又寫" {
+		t.Fatalf("shows %q for the other draft", got)
+	}
+	draft("桌面又寫")
+	app.Press("id:conflict-mine")
+	app.WaitForGone("id:conflict", 5*time.Second)
+	app.WaitUntil(5*time.Second, func() bool {
+		now, _ := box.Thread(t.Context(), "size")
+		return now.Replies[1].Draft == "桌面又寫"
+	})
+
+	// The draft goes to Gmail while the owner still writes.
+	app.Clear("id:draft")
+	app.Type("id:draft", "來不及存")
+	box.change(func(threads []mail.Thread) {
+		for i := range threads {
+			if threads[i].ID == "size" {
+				threads[i].Drafted, threads[i].Need = true, "已處理"
+			}
+		}
+	})
+	app.WaitFor("id:leftover >> text:來不及存", 8*time.Second)
+	app.WaitFor("id:threads >> text:已處理", 8*time.Second)
+	app.Press("id:leftover-drop")
+	app.WaitForGone("id:leftover", 2*time.Second)
+}
+
+// slowMail is a mailbox on a bad connection.
+type slowMail struct {
+	*demoMail
+	fail atomic.Int32                  // so many reads of a thread fail
+	hold atomic.Pointer[chan struct{}] // the next one answers once this is closed
+}
+
+func (s *slowMail) Thread(ctx context.Context, id string) (mail.Thread, error) {
+	if s.fail.Add(-1) >= 0 {
+		return mail.Thread{}, errors.New("no connection")
+	}
+	t, err := s.demoMail.Thread(ctx, id)
+	if hold := s.hold.Swap(nil); hold != nil {
+		<-*hold
+	}
+	return t, err
+}
+
+func TestBadConnection(t *testing.T) {
+	box := &slowMail{demoMail: newDemoMail(time.Now())}
+	box.fail.Store(1)
+	app := startShared(t, box)
+	app.Press("id:nav-service")
+	app.WaitFor("id:threads >> text:林小姐", 5*time.Second)
+	app.Press("id:threads >> text:林小姐")
+	app.WaitFor("id:directions", 8*time.Second) // the first read failed
+	app.Press("id:directions >> text:同意退款")
+
+	// A read that began before a save and ends after it.
+	hold := make(chan struct{})
+	box.hold.Store(&hold)
+	if _, err := box.Save(t.Context(), "late", 0, "別封信", 0); err != nil {
+		t.Fatal(err)
+	}
+	app.WaitUntil(8*time.Second, func() bool { return box.hold.Load() == nil })
+	app.Clear("id:draft")
+	app.Type("id:draft", "最新的內容")
+	app.WaitUntil(5*time.Second, func() bool {
+		now, _ := box.demoMail.Thread(t.Context(), "size")
+		return now.Replies[1].Draft == "最新的內容"
+	})
+	close(hold)
+	until := time.Now().Add(time.Second)
+	app.WaitUntil(2*time.Second, func() bool {
+		if got := app.Find("id:draft").Text; got != "最新的內容" {
+			t.Fatalf("the draft went back to %q", got)
+		}
+		return time.Now().After(until)
+	})
+}
+
+// The same through a real hub: `npm --prefix hub run dev`, then KIT_HUB.
+func TestHub(t *testing.T) {
+	base := os.Getenv("KIT_HUB")
+	if base == "" {
+		t.Skip("set KIT_HUB to the address of a development hub")
+	}
+	amy, ann := devHub(base, "amy@shop.test"), devHub(base, "ann@shop.test")
+	app := startShared(t, amy)
+	app.Press("id:nav-service")
+	app.WaitFor("id:threads >> text:晨光咖啡", 5*time.Second)
+	if app.Exists("id:threads >> text:林小姐") {
+		t.Fatal("shows mail that was not opened to this member")
+	}
+	app.Press("id:threads >> text:晨光咖啡")
+	app.WaitFor("id:directions", 5*time.Second)
+	now, err := ann.Thread(t.Context(), "bulk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := "手機 " + time.Now().Format(time.RFC3339Nano)
+	if _, err := ann.Save(t.Context(), "bulk", 0, text, now.Replies[0].Version); err != nil {
+		t.Fatal(err)
+	}
+	app.WaitUntil(8*time.Second, func() bool { return app.Exists("id:draft") && app.Find("id:draft").Text == text })
+	app.Screenshot("hub")
+	app.Clear("id:draft")
+	app.Type("id:draft", "桌面 "+text)
+	app.WaitUntil(5*time.Second, func() bool {
+		now, _ := ann.Thread(t.Context(), "bulk")
+		return now.Replies[0].Draft == "桌面 "+text
+	})
+	if _, err := amy.Thread(t.Context(), "rent"); !errors.Is(err, mail.ErrNotFound) {
+		t.Fatalf("the owner's mail answers %v, want ErrNotFound", err)
 	}
 }
 
@@ -210,7 +372,7 @@ func TestOfficialPi(t *testing.T) {
 	open := openEngine(t.TempDir())
 	var e *engine
 	app := nsgotest.StartApp(t, func(app *core.Scope) {
-		start(app, func() (_ *engine, err error) { e, err = open(); return e, err }, false)
+		start(app, func() (_ *engine, err error) { e, err = open(); return e, err }, nil, false)
 	},
 		nsgotest.Size(1080, 720), nsgotest.Locale("zh-Hant-TW"))
 	app.Press("id:nav-settings")

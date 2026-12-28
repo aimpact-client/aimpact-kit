@@ -9,6 +9,8 @@ Gmail, drafts replies with the shop's own AI account and never sends mail.
 | `models/` | Runs prompts through Pi with the user's API key and no tools, and checks each new Pi |
 | `pi/` | Installs and updates the official standalone Pi |
 | `gmail-mcp/` | Gmail MCP server for Cloudflare Workers: search, read, draft and label |
+| `hub/` | Worker and D1 database the company shares: who may read which mail, and the drafts |
+| `mail/` | Reads that mail from the hub for the app, and saves drafts to it |
 | `worker/` | Deploys the built Worker to the user's Cloudflare account with `cf` |
 
 ## Development
@@ -18,6 +20,8 @@ You need Go 1.27.5 and Node.js 22.19 or later.
 ```bash
 npm --prefix gmail-mcp install
 npm --prefix gmail-mcp test
+npm --prefix hub install
+npm --prefix hub test
 KIT_CF="node $PWD/gmail-mcp/node_modules/cf/bin/cf" go test ./...
 ```
 
@@ -26,6 +30,22 @@ To open the window with made-up mail, run this in `app/`:
 ```bash
 go tool nsgo dev -- --demo
 ```
+
+To try the shared mail, start a hub on this computer, with made-up mail and
+nobody to sign in to:
+
+```bash
+npm --prefix hub run dev
+```
+
+Then open <http://127.0.0.1:8787/?as=amy@shop.test> for the page phones use, and
+run this in `app/` for the window. `boss`, `ann` and `bob` each see other mail.
+
+```bash
+KIT_HUB=http://127.0.0.1:8787 KIT_HUB_AS=ann@shop.test go tool nsgo dev
+```
+
+With `KIT_HUB` set, `go tool nsgo test` also runs the app against that hub.
 
 `go tool nsgo test` in `app/` tests the window without showing it, and with
 `-target macos` or `-target windows` in a real one, on a desktop nobody is
